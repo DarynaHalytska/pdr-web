@@ -2,7 +2,7 @@ import * as store from './store.js';
 import * as ai from './ai.js';
 import { icon } from './icons.js';
 import {
-  loadBase, base, byId, topicById, categoryTopics, buildTicket, shuffle, imageUrl,
+  loadBase, loadPdr, base, byId, topicById, categoryTopics, buildTicket, shuffle, imageUrl,
   CATEGORIES, EXAM_QUESTIONS, EXAM_SECONDS, MAX_MISTAKES, BLOCK_SIZE,
 } from './data.js';
 
@@ -46,11 +46,10 @@ function toast(text, ms = 2600) {
 }
 
 function applyTheme() {
-  const t = store.get().theme;
-  const dark = t === 'dark' || (t === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
+  const dark = store.get().theme === 'dark';
   document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  document.getElementById('theme-color')?.setAttribute('content', dark ? '#111113' : '#E6F2A8');
 }
-matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', applyTheme);
 
 function openSheet(html, kind = 'bottom') {
   sheet.className = `sheet ${kind === 'bottom' ? '' : kind}`;
@@ -83,11 +82,55 @@ const TABS = [
   ['mistakes', '#/mistakes', 'Помилки', icon.mistakes],
   ['stats', '#/stats', 'Статистика', icon.chart],
 ];
+let activeTab = null;
+
+/**
+ * The tab bar is built once and kept between screens, so switching tabs can animate (Figma «Smart animate»):
+ * the lime pill slides to the new tab and the icons and labels glide to their new places (FLIP).
+ */
 function setTabs(active) {
+  const wasHidden = document.body.classList.contains('no-tabs');
   document.body.classList.toggle('no-tabs', !active);
-  tabsEl.innerHTML = TABS.map(([id, href, label, ic]) =>
-    `<a href="${href}" class="${id === active ? 'active' : ''}" ${id === active ? 'aria-current="page"' : ''}>${ic(22)}<span>${label}</span></a>`).join('');
+  if (!tabsEl.firstChild) {
+    tabsEl.innerHTML = '<span class="tab-ind" aria-hidden="true"></span>' + TABS.map(([id, href, label, ic]) =>
+      `<a href="${href}" data-tab="${id}">${ic(22)}<span>${label}</span></a>`).join('');
+  }
+  if (!active) { activeTab = null; return; }
+  const links = [...tabsEl.querySelectorAll('a')];
+  const parts = links.flatMap(a => [...a.children]);
+  const animate = !wasHidden && activeTab && activeTab !== active && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const first = animate ? parts.map(el => el.getBoundingClientRect()) : null;
+
+  for (const a of links) {
+    const on = a.dataset.tab === active;
+    a.classList.toggle('active', on);
+    if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+  }
+  placeIndicator(active, animate);
+
+  if (animate) {
+    parts.forEach((el, i) => {
+      const last = el.getBoundingClientRect();
+      const dx = first[i].left - last.left, dy = first[i].top - last.top;
+      const sc = last.width ? first[i].width / last.width : 1;
+      if (Math.abs(dx) < .5 && Math.abs(dy) < .5 && Math.abs(sc - 1) < .01) return;
+      el.animate([{ transform: `translate(${dx}px, ${dy}px) scale(${sc})` }, { transform: 'none' }],
+        { duration: 450, easing: 'cubic-bezier(.22, 1, .36, 1)' });
+    });
+  }
+  activeTab = active;
 }
+
+function placeIndicator(active = activeTab, animate = false) {
+  const ind = tabsEl.querySelector('.tab-ind');
+  const cur = tabsEl.querySelector(`a[data-tab="${active}"]`);
+  if (!ind || !cur) return;
+  if (!animate) ind.style.transition = 'none';
+  ind.style.transform = `translateX(${cur.offsetLeft}px)`;
+  ind.style.width = `${cur.offsetWidth}px`;
+  if (!animate) { void ind.offsetWidth; ind.style.transition = ''; }
+}
+addEventListener('resize', () => placeIndicator());
 
 function goBack(fallback = '#/') {
   if (history.length > 1) history.back();
@@ -186,6 +229,8 @@ const routes = [
   [/^#\/stats$/, renderStats],
   [/^#\/exam$/, renderExamStart],
   [/^#\/settings$/, renderSettings],
+  [/^#\/search(?:\?q=(.*))?$/, m => renderSearch(m[1] ? decodeURIComponent(m[1]) : '')],
+  [/^#\/pdr\/(\d+)$/, m => renderSection(Number(m[1]))],
   [/^#\/quiz$/, renderQuiz],
   [/^#\/result$/, renderBlockResult],
   [/^#\/exam-result\/(\d+)$/, m => renderExamResult(Number(m[1]))],
@@ -219,7 +264,7 @@ function renderHome() {
 
   view.innerHTML = `
     <div class="topbar"><span class="brand grow">PDRTests</span>
-      <a class="circle" href="#/settings" aria-label="Налаштування">${icon.gear()}</a></div>
+      <a class="circle" href="#/search" aria-label="Пошук у ПДР">${icon.search()}</a></div>
     <div class="stack">
       ${session ? `<a class="card row" href="#/quiz">
         <span class="icon-sq lime">${session.mode === 'exam' ? icon.clock() : icon.book(18)}</span>
@@ -271,7 +316,7 @@ function renderTopics(filter) {
 
   view.innerHTML = `
     <div class="topbar"><h1 class="title-xl grow">Теми ПДР</h1>
-      <a class="circle" href="#/settings" aria-label="Налаштування">${icon.gear()}</a></div>
+      <a class="circle" href="#/search" aria-label="Пошук у ПДР">${icon.search()}</a></div>
     <div class="filters">${f('all', 'Усі', all.length)}${f('weak', 'Слабкі', weak.length)}${f('new', 'Не розпочаті', fresh.length)}</div>
     <div class="stack">
       ${list.length ? list.map(({ t, st }) => `
@@ -395,6 +440,7 @@ function renderStats() {
         ${menuRow('#/exam', icon.calendar(), 'Історія іспитів', s.exams.length ? `${s.exams.length} ${plural(s.exams.length, 'завершений іспит', 'завершені іспити', 'завершених іспитів')}` : 'Ще не було')}
         ${menuRow('#/mistakes', icon.close(18), 'Мої помилки', questionsCount(mistakes))}
         ${menuRow('#/favorites', icon.star(18), 'Обране', questionsCount(favoriteIds().length))}
+        ${menuRow('#/search', icon.doc(18), 'Правила дорожнього руху', 'Пошук і перегляд за розділами')}
         ${menuRow('#/settings', icon.gear(18), 'Налаштування', `Категорія ${s.category} · AI · дані`)}
       </div>
     </div>`;
@@ -439,6 +485,7 @@ function renderExamStart() {
 function quizTitle() {
   if (session.mode === 'mistakes') return 'Мої помилки';
   if (session.mode === 'favorites') return 'Обране';
+  if (session.mode === 'pdr') return session.title || 'Пункт ПДР';
   return topicName(session.topicId);
 }
 
@@ -538,9 +585,9 @@ function renderQuiz() {
       confirmDialog({ title: 'Перервати іспит?', text: 'Результат цієї спроби не буде збережено.', ok: 'Перервати', danger: true, iconHtml: icon.close(24) },
         () => { clearSession(); location.hash = '#/exam'; });
     } else {
-      const back = session.mode === 'mistakes' ? '#/mistakes' : session.mode === 'favorites' ? '#/favorites' : '#/topics';
+      const back = session.mode === 'mistakes' ? '#/mistakes' : session.mode === 'favorites' ? '#/favorites' : session.mode === 'pdr' ? null : '#/topics';
       clearSession();
-      location.hash = back;
+      if (back) location.hash = back; else goBack('#/search');
     }
   };
   view.querySelector('[data-action="next"]')?.addEventListener('click', () => {
@@ -609,7 +656,7 @@ function answer(i) {
 function finishTraining() {
   const results = session.ids.map((id, i) => ({ id, s: session.answers[i], ok: session.answers[i] === byId.get(id).a }));
   sessionStorage.setItem('pdrtests:last', JSON.stringify({
-    mode: session.mode, topicId: session.topicId, ids: session.ids, results,
+    mode: session.mode, topicId: session.topicId, title: session.title, ids: session.ids, results,
     seconds: Math.round((Date.now() - session.startedAt) / 1000),
   }));
   clearSession();
@@ -645,7 +692,7 @@ function renderBlockResult() {
   if (!last) return (location.hash = '#/');
   const ok = last.results.filter(r => r.ok).length;
   const wrong = last.results.filter(r => !r.ok && r.s !== undefined && r.s !== null);
-  const label = last.mode === 'mistakes' ? 'Мої помилки' : last.mode === 'favorites' ? 'Обране' : topicName(last.topicId);
+  const label = last.mode === 'mistakes' ? 'Мої помилки' : last.mode === 'favorites' ? 'Обране' : last.mode === 'pdr' ? last.title : topicName(last.topicId);
   const st = last.topicId ? topicStats(last.topicId) : null;
   const hasNext = st && st.correct < st.total;
   view.innerHTML = `
@@ -666,12 +713,13 @@ function renderBlockResult() {
         <span class="grow small" style="font-weight:600">${esc(short(byId.get(r.id).q, 120))}</span></a>`).join('')}</div>`
       : `<div class="card center" style="margin-top:16px;padding:24px"><span style="color:var(--ok)">${icon.checkCircle(36)}</span><p class="title-l" style="font-size:18px;margin-top:8px">Жодної помилки!</p></div>`}
     <div class="bottom-bar"><div class="inner">
-      <a class="pill" href="${last.mode === 'train' ? '#/topics' : last.mode === 'favorites' ? '#/favorites' : '#/mistakes'}">${last.mode === 'train' ? 'До тем' : 'Назад'}</a>
+      <a class="pill" href="${{ train: '#/topics', favorites: '#/favorites', mistakes: '#/mistakes', pdr: '#/search' }[last.mode]}">${last.mode === 'train' ? 'До тем' : last.mode === 'pdr' ? 'До ПДР' : 'Назад'}</a>
       <button class="pill lime" data-action="again">${icon.refresh()} ${hasNext ? 'Наступний блок' : 'Пройти заново'}</button>
     </div></div>`;
   view.querySelector('[data-action="again"]').onclick = () => {
     if (last.mode === 'train') { if (hasNext) startTopic(last.topicId); else startSession('train', last.ids, { topicId: last.topicId }); }
     else if (last.mode === 'mistakes') { if (mistakeIds().length) startMistakes(); else startSession('mistakes', last.ids); }
+    else if (last.mode === 'pdr') startSession('pdr', shuffle(last.ids), { title: last.title });
     else startFavorites();
   };
 }
@@ -841,6 +889,176 @@ function bindZoom() {
   });
 }
 
+// ---------- Пошук у ПДР і перегляд за розділами (Figma 26:652, 26:699; X-07) ----------
+const APOS = /['’ʼ`]/g;
+const escRe = t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const clauseLabel = n => {
+  const def = /^(\d+(?:\.\d+)*)\.(\p{L}.*)$/u.exec(n);
+  if (def) return `п. ${n.startsWith('1.') ? '1.10' : def[1]} · ${def[2]}`;
+  return /^\d/.test(n) ? `п. ${n}` : n;
+};
+/** Clause text without the leading number that duplicates the chip («14.2. Перед…» → «Перед…»). */
+const clauseBody = (n, x) => (/^\d/.test(n) ? x.replace(/^\s*\d+(?:\.\d+)*\.?\s*/, '') : x);
+const sectionShort = t => { const m = /^(\d+)\.\s*(.*)$/.exec(t); return m ? `Розділ ${m[1]} · ${m[2]}` : t; };
+const pointsWord = n => `${n} ${plural(n, 'пункт', 'пункти', 'пунктів')}`;
+
+/** A loose Ukrainian stem so «обгін» also finds «обгону», «обгоном». */
+function stemPattern(word) {
+  const w = word.toLowerCase().replace(APOS, "'");
+  let st = w.length > 4 ? w.replace(/[аеєиіїоуюяьй]+$/u, '') : w;
+  if (st.length < 3) st = w;
+  let pat = escRe(st).replace(/'/g, "['’ʼ`]");
+  const k = pat.lastIndexOf('і');
+  if (st.length >= 4 && k > 0 && k >= pat.length - 3) pat = `${pat.slice(0, k)}[іое]${pat.slice(k + 1)}`;
+  return pat;
+}
+
+function searchPdr(pdr, query) {
+  const q = query.trim();
+  const num = /^(?:п\.?|пп\.?|пункт|знак|розмітка)?\s*(\d+(?:\.\d+)*)\.?$/iu.exec(q);
+  if (num) {
+    const n = num[1];
+    return { words: [], hits: pdr.all.filter(c => {
+      const cn = (c.n.match(/\d+(?:\.\d+)*/) || [''])[0];
+      return cn === n || cn.startsWith(`${n}.`);
+    }) };
+  }
+  const words = q.split(/[\s,.;:!?«»"()]+/u).filter(w => w.length >= 2);
+  const res = words.map(w => new RegExp(`(^|[^\\p{L}])(${stemPattern(w)})`, 'iu'));
+  const hits = pdr.all.filter(c => res.every(re => re.test(c.x)));
+  hits.sort((a, b) => (/^\d/.test(b.n) - /^\d/.test(a.n)) || 0);
+  return { words, hits };
+}
+
+function highlight(text, words) {
+  if (!words.length) return esc(text);
+  const re = new RegExp(`(^|[^\\p{L}])((?:${words.map(stemPattern).join('|')})\\p{L}*)`, 'giu');
+  let out = '', last = 0;
+  for (const m of text.matchAll(re)) {
+    const start = m.index + m[1].length;
+    out += esc(text.slice(last, start)) + `<mark>${esc(m[2])}</mark>`;
+    last = start + m[2].length;
+  }
+  return out + esc(text.slice(last));
+}
+
+function clauseCard(c, pdr, words = []) {
+  const qs = (c.q || []).filter(id => byId.has(id)).length;
+  return `<button class="card" data-clause="${c.si}:${c.ci}">
+    <div class="cl-head"><span class="cl-chip">${esc(clauseLabel(c.n))}</span><span class="sec">${esc(sectionShort(pdr.sections[c.si].t))}</span></div>
+    <p class="cl-text">${highlight(short(clauseBody(c.n, c.x), 420), words)}</p>
+    ${qs ? `<span class="cl-qs">${icon.checkCircle(14)} ${questionsCount(qs)} з тестів</span>` : ''}
+  </button>`;
+}
+
+function bindClauseCards(pdr) {
+  view.querySelectorAll('[data-clause]').forEach(b => b.onclick = () => {
+    const [si, ci] = b.dataset.clause.split(':').map(Number);
+    openClauseSheet(pdr, si, ci);
+  });
+}
+
+/** Full clause with its section and the test questions linked to it (theory → practice). */
+function openClauseSheet(pdr, si, ci) {
+  const c = pdr.sections[si].c[ci];
+  const ids = (c.q || []).filter(id => byId.has(id));
+  const title = clauseLabel(c.n);
+  openSheet(`<div class="stack" style="gap:14px">
+    <div class="row" style="align-items:flex-start"><span class="icon-sq violet" style="width:42px;height:42px">${icon.doc(20)}</span>
+      <span class="grow"><b style="font:700 20px/1.15 var(--display);display:block">${esc(title.replace(/^п\. /, 'Пункт '))}</b>
+      <span class="small muted">${esc(sectionShort(pdr.sections[si].t))}</span></span></div>
+    <p class="clause-text">${esc(clauseBody(c.n, c.x))}</p>
+    ${ids.length ? `<div class="card" style="background:var(--muted-surface);box-shadow:none">
+        <b style="font-size:14px">Питання з тестів до цього пункту: ${ids.length}</b>
+        <p class="small muted" style="margin-top:4px">${esc(short(byId.get(ids[0]).q, 120))}</p></div>
+      <button class="pill lime block" id="train-clause">${icon.refresh()} Тренувати ${questionsCount(Math.min(ids.length, BLOCK_SIZE))}</button>` : ''}
+    <a class="pill gray block" href="#/pdr/${si}" data-close>Увесь розділ</a>
+    <button class="pill dark block" data-close>Закрити</button></div>`);
+  document.getElementById('train-clause')?.addEventListener('click', () => {
+    closeSheet();
+    startSession('pdr', shuffle(ids).slice(0, BLOCK_SIZE), { title: title.replace(/^п\. /, 'Пункт ') });
+  });
+}
+
+function renderSearch(query) {
+  setTabs(null);
+  view.innerHTML = `
+    <div class="topbar"><button class="circle" data-action="back" aria-label="Назад">${icon.back()}</button>
+      <div class="h-center">Пошук у ПДР</div><span class="ghost"></span></div>
+    <label class="search-box">${icon.search()}
+      <input type="search" id="q" placeholder="Слово або номер пункту" value="${esc(query)}" autocomplete="off" enterkeyhint="search" aria-label="Пошук у ПДР">
+      <button class="clear" data-action="clear" aria-label="Очистити" ${query ? '' : 'hidden'}>${icon.x(12)}</button></label>
+    <div id="results"><div class="loading">Завантажуємо текст Правил…</div></div>`;
+  view.querySelector('[data-action="back"]').onclick = () => goBack();
+  const input = view.querySelector('#q');
+  const results = view.querySelector('#results');
+  const clear = view.querySelector('[data-action="clear"]');
+
+  loadPdr().then(pdr => {
+    const run = () => {
+      const q = input.value.trim();
+      clear.hidden = !q;
+      history.replaceState(null, '', q ? `#/search?q=${encodeURIComponent(q)}` : '#/search');
+      if (!q) {
+        results.innerHTML = `<p class="found">Розділи Правил дорожнього руху</p><div class="stack">${pdr.sections.map((sec, i) => {
+          const m = /^(\d+)\.\s*(.*)$/.exec(sec.t);
+          return `<a class="card row" href="#/pdr/${i}"><span class="sec-num">${m ? m[1] : icon.doc(18)}</span>
+            <span class="grow"><b style="font-size:14px;display:block">${esc(m ? m[2] : sec.t)}</b><span class="small muted">${pointsWord(sec.c.length)}</span></span>
+            <span class="chev">${icon.next(18)}</span></a>`;
+        }).join('')}</div>`;
+        return;
+      }
+      const isNum = /\d/.test(q);
+      if (!isNum && q.replace(/\s/g, '').length < 3) {
+        results.innerHTML = '<p class="found">Введіть щонайменше 3 символи</p>';
+        return;
+      }
+      const { words, hits } = searchPdr(pdr, q);
+      if (!hits.length) {
+        results.innerHTML = `<div class="empty-state" style="padding-top:70px"><div class="big-circle">${icon.search(36)}</div><h2>Нічого не знайдено</h2>
+          <p class="small muted" style="font-weight:500">Спробуйте інше слово або номер пункту, наприклад «14.2».</p></div>`;
+        return;
+      }
+      const shown = hits.slice(0, 60);
+      results.innerHTML = `<p class="found">Знайдено ${pointsWord(hits.length)}${hits.length > shown.length ? ` · показано ${shown.length}` : ''}</p>
+        <div class="stack">${shown.map(c => clauseCard(c, pdr, words)).join('')}</div>`;
+      bindClauseCards(pdr);
+    };
+    let t;
+    input.oninput = () => { clearTimeout(t); t = setTimeout(run, 180); };
+    input.onkeydown = e => { if (e.key === 'Enter') { input.blur(); run(); } };
+    clear.onclick = e => { e.preventDefault(); input.value = ''; run(); input.focus(); };
+    run();
+  }).catch(() => {
+    results.innerHTML = '<div class="empty-state"><h2>Немає зв\'язку</h2><p class="muted">Не вдалося завантажити текст Правил. Перевірте інтернет.</p></div>';
+  });
+  if (!query) setTimeout(() => input.focus({ preventScroll: true }), 50);
+}
+
+function renderSection(si) {
+  setTabs(null);
+  view.innerHTML = '<div class="loading">Завантажуємо текст Правил…</div>';
+  loadPdr().then(pdr => {
+    const sec = pdr.sections[si];
+    if (!sec) { location.hash = '#/search'; return; }
+    const m = /^(\d+)\.\s*(.*)$/.exec(sec.t);
+    view.innerHTML = `
+      <div class="topbar"><button class="circle" data-action="back" aria-label="Назад">${icon.back()}</button>
+        <div class="h-center">${esc(short(m ? m[2] : sec.t, 40))}<small>${m ? `Розділ ${m[1]} · ` : ''}${pointsWord(sec.c.length)}</small></div>
+        <a class="circle" href="#/search" aria-label="Пошук у ПДР">${icon.search()}</a></div>
+      <div class="stack">${sec.c.map((c, ci) => clauseCard({ ...c, si, ci }, pdr)).join('')}</div>
+      <div class="row" style="margin-top:16px">
+        ${si > 0 ? `<a class="pill grow" href="#/pdr/${si - 1}">${icon.back(18)} Попередній</a>` : '<span class="grow"></span>'}
+        ${si < pdr.sections.length - 1 ? `<a class="pill dark grow" href="#/pdr/${si + 1}">Наступний ${icon.next(18)}</a>` : '<span class="grow"></span>'}
+      </div>`;
+    view.querySelector('[data-action="back"]').onclick = () => goBack('#/search');
+    bindClauseCards(pdr);
+    scrollTo(0, 0);
+  }).catch(() => {
+    view.innerHTML = '<div class="empty-state"><h2>Немає зв\'язку</h2><p class="muted">Не вдалося завантажити текст Правил.</p></div>';
+  });
+}
+
 // ---------- Налаштування ----------
 function renderSettings() {
   setTabs(null);
@@ -871,7 +1089,7 @@ function renderSettings() {
     </div>
 
     <p class="group-label">Оформлення</p>
-    <div class="card"><div class="seg" style="margin-top:0">${[['auto', 'Як у системі'], ['light', 'Світла'], ['dark', 'Темна']].map(([id, n]) => `<button class="${id === s.theme ? 'on' : ''}" data-theme="${id}">${n}</button>`).join('')}</div></div>
+    <div class="card"><div class="seg" style="margin-top:0">${[['light', 'Світла'], ['dark', 'Темна']].map(([id, n]) => `<button class="${id === s.theme ? 'on' : ''}" data-theme="${id}">${n}</button>`).join('')}</div></div>
 
     <p class="group-label">Дані</p>
     <div class="card menu">

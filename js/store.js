@@ -4,7 +4,7 @@ const KEY = 'pdrtests:v1';
 
 const defaults = () => ({
   category: 'B',
-  theme: 'auto',
+  theme: 'light',
   ai: { key: '', model: 'gemini-3.5-flash-lite' },
   // progress[questionId] = { ok: bool (last answer), n: attempts, t: last answered (ms), s: last selected option index }
   progress: {},
@@ -19,7 +19,9 @@ function load() {
   try {
     const raw = localStorage.getItem(KEY);
     if (!raw) return defaults();
-    return { ...defaults(), ...JSON.parse(raw) };
+    const st = { ...defaults(), ...JSON.parse(raw) };
+    if (st.theme !== 'dark') st.theme = 'light'; // «Як у системі» was removed: light is the default
+    return st;
   } catch {
     return defaults();
   }

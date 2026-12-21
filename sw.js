@@ -1,6 +1,6 @@
 // Offline support: the app shell and the question base are precached; question images are cached on first view
 // (or all at once from Settings). Bump SHELL_VERSION when shell files change.
-const SHELL_VERSION = 'shell-v2';
+const SHELL_VERSION = 'shell-v3';
 const IMAGES = 'pdrtests-images';
 const SHELL = [
   './',
@@ -26,7 +26,7 @@ self.addEventListener('install', event => {
     const cache = await caches.open(SHELL_VERSION);
     await cache.addAll(SHELL);
     const { version } = await (await fetch('data/version.json', { cache: 'no-cache' })).json();
-    await cache.add(`data/base.json?v=${version}`);
+    await cache.addAll([`data/base.json?v=${version}`, `data/pdr.json?v=${version}`]);
     await self.skipWaiting();
   })());
 });
@@ -78,7 +78,7 @@ self.addEventListener('fetch', event => {
     const cache = await caches.open(SHELL_VERSION);
     const hit = await cache.match(event.request);
     if (hit) {
-      if (!url.pathname.endsWith('/data/base.json')) {
+      if (!/\/data\/(base|pdr)\.json$/.test(url.pathname)) {
         event.waitUntil(fetch(event.request, { cache: 'no-cache' })
           .then(res => (res.ok ? cache.put(event.request, res) : undefined))
           .catch(() => {}));
@@ -90,9 +90,10 @@ self.addEventListener('fetch', event => {
       if (res.ok) cache.put(event.request, res.clone());
       return res;
     } catch {
-      if (url.pathname.endsWith('/data/base.json')) {
+      const data = /\/data\/(base|pdr)\.json$/.exec(url.pathname);
+      if (data) {
         const keys = await cache.keys();
-        const any = keys.find(k => k.url.includes('/data/base.json'));
+        const any = keys.find(k => k.url.includes(`/data/${data[1]}.json`));
         if (any) return cache.match(any);
       }
       throw new Error('offline');

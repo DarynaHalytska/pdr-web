@@ -84,8 +84,10 @@ def main(src_repo: Path, out_root: Path):
     clauses = []          # list of {n, s, x}
     by_key = {}           # guide key -> clause index
     seen_keys, seen_nums = {}, {}
+    sections_out = []
     for section in guide["sections"]:
         num = int(section["number"])
+        sections_out.append((section.get("title") or f"Розділ {num}").strip())
         overview, detailed, markings = num == SIGNS_OVERVIEW, SIGNS_FIRST <= num <= SIGNS_LAST, num == MARKINGS
         last_real, bullet = None, 0
         for clause in section.get("clauses") or []:
@@ -102,7 +104,7 @@ def main(src_repo: Path, out_root: Path):
                 base = format_base(raw, overview, detailed, markings)
             number = make_unique(base, seen_nums, lambda b, c: f"{b} [{c}]")
             text = (clause.get("text") or "").strip() or number
-            clauses.append({"n": number, "s": (section.get("title") or f"Розділ {num}").strip(), "x": text})
+            clauses.append({"n": number, "s": (section.get("title") or f"Розділ {num}").strip(), "x": text, "sec": len(sections_out) - 1})
             by_key[gkey.lower()] = idx
 
     link_by_key = {l["sourceKey"].strip().lower(): l for l in links if l.get("sourceKey")}
@@ -119,6 +121,13 @@ def main(src_repo: Path, out_root: Path):
     if img_out.exists():
         shutil.rmtree(img_out)
     img_out.mkdir(parents=True)
+
+    linked_questions = {}  # full clause index -> question ids (theory → practice)
+
+    def link_q(ci, qid):
+        linked_questions.setdefault(ci, [])
+        if qid not in linked_questions[ci]:
+            linked_questions[ci].append(qid)
 
     def use_clause(i):
         if i not in used_clauses:
@@ -145,6 +154,7 @@ def main(src_repo: Path, out_root: Path):
             elif link and (link.get("primaryClauseKey") or "").strip().lower() in by_key:
                 primary = by_key[link["primaryClauseKey"].strip().lower()]
                 refs.append({"c": use_clause(primary)})
+                link_q(primary, q["sourceKey"])
                 seen = {primary}
                 for add in link.get("additionalClauses") or []:
                     k = (add.get("clauseKey") or "").strip().lower()
@@ -152,6 +162,7 @@ def main(src_repo: Path, out_root: Path):
                         continue
                     ci = by_key[k]
                     seen.add(ci)
+                    link_q(ci, q["sourceKey"])
                     term = (add.get("definitionTerm") or "").strip() or None
                     frag = (add.get("textFragment") or "").strip() or short_fragment(clauses[ci]["x"])
                     r = {"c": use_clause(ci)}
@@ -178,17 +189,26 @@ def main(src_repo: Path, out_root: Path):
 
     # Only clauses that questions link to, renumbered densely.
     order = sorted(used_clauses, key=lambda i: used_clauses[i])
-    out_clauses = [clauses[i] for i in order]
+    out_clauses = [{k: v for k, v in clauses[i].items() if k != "sec"} for i in order]
 
     data_dir = out_root / "data"
     data_dir.mkdir(exist_ok=True)
     payload = {"topics": topics, "questions": questions, "clauses": out_clauses}
     text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
     (data_dir / "base.json").write_text(text, "utf-8")
-    version = hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
+    # Full rules text for «Пошук у ПДР» and browsing by sections (official text only, no expert comments).
+    pdr = {"sections": [{"t": title, "c": []} for title in sections_out]}
+    for i, c in enumerate(clauses):
+        item = {"n": c["n"], "x": c["x"]}
+        if i in linked_questions:
+            item["q"] = linked_questions[i]
+        pdr["sections"][c["sec"]]["c"].append(item)
+    pdr_text = json.dumps(pdr, ensure_ascii=False, separators=(",", ":"))
+    (data_dir / "pdr.json").write_text(pdr_text, "utf-8")
+    version = hashlib.sha256((text + pdr_text).encode("utf-8")).hexdigest()[:12]
     (data_dir / "version.json").write_text(json.dumps({"version": version}), "utf-8")
     print(f"topics={len(topics)} questions={len(questions)} clauses={len(out_clauses)} "
-          f"images={len(list(img_out.iterdir()))} base.json={len(text.encode()) // 1024} KB version={version}")
+          f"images={len(list(img_out.iterdir()))} base.json={len(text.encode()) // 1024} KB pdr.json={len(pdr_text.encode()) // 1024} KB version={version}")
 
 
 if __name__ == "__main__":

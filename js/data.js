@@ -5,6 +5,21 @@ export let base = null;      // { topics, questions, clauses }
 export let byId = new Map(); // questionId -> question
 export let topicById = new Map();
 
+let dataVersion = '';
+let pdrPromise = null;
+
+/** Full text of the rules by sections, loaded on first use of «Пошук у ПДР». */
+export function loadPdr() {
+  pdrPromise ??= fetch(`data/pdr.json${dataVersion ? `?v=${dataVersion}` : ''}`)
+    .then(r => { if (!r.ok) throw new Error(`pdr.json ${r.status}`); return r.json(); })
+    .then(pdr => {
+      pdr.all = pdr.sections.flatMap((sec, si) => sec.c.map((c, ci) => ({ ...c, si, ci })));
+      return pdr;
+    })
+    .catch(e => { pdrPromise = null; throw e; });
+  return pdrPromise;
+}
+
 export async function loadBase() {
   let version = '';
   try {
@@ -12,6 +27,7 @@ export async function loadBase() {
   } catch {
     // Offline: the service worker serves the cached base.
   }
+  dataVersion = version;
   const res = await fetch(`data/base.json${version ? `?v=${version}` : ''}`);
   if (!res.ok) throw new Error(`base.json ${res.status}`);
   base = await res.json();

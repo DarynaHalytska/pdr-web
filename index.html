@@ -5,8 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>PDRTests</title>
   <meta name="description" content="Підготовка до теоретичного іспиту з ПДР у ГСЦ МВС з AI-поясненнями помилок.">
-  <meta name="theme-color" content="#E6F2A8" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#111113" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#E6F2A8" id="theme-color">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -18,6 +17,7 @@
 </head>
 <body class="no-tabs">
   <main id="view" tabindex="-1"><div class="loading">Завантажуємо базу питань…</div></main>
+  <div class="tabs-fade" aria-hidden="true"></div>
   <nav id="tabs" class="tabs" aria-label="Розділи"></nav>
   <div id="sheet" class="sheet" hidden></div>
   <script type="module" src="js/app.js"></script>

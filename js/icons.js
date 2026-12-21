@@ -34,5 +34,6 @@ export const icon = {
   moon: (z = 18) => s('<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>', z),
   image: (z = 18) => s('<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-9 9"/>', z),
   car: (z = 18) => s('<path d="M5 16V11l2-5h10l2 5v5M5 16h14M5 16v2M19 16v2M4 11h16"/><circle cx="8" cy="13.5" r=".5"/><circle cx="16" cy="13.5" r=".5"/>', z),
+  search: (z = 20) => s('<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>', z),
   send: (z = 18) => s('<path d="M5 12h14M13 6l6 6-6 6"/>', z),
 };
