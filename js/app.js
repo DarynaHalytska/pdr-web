@@ -3,7 +3,7 @@ import * as ai from './ai.js';
 import { icon } from './icons.js';
 import {
   loadBase, loadPdr, base, byId, topicById, categoryTopics, buildTicket, shuffle, imageUrl, signImageUrl,
-  CATEGORIES, EXAM_QUESTIONS, EXAM_SECONDS, MAX_MISTAKES, BLOCK_SIZE,
+  CATEGORIES, EXAM_QUESTIONS, EXAM_SECONDS, MAX_MISTAKES,
 } from './data.js';
 
 const view = document.getElementById('view');
@@ -215,13 +215,15 @@ function topicSession(topicId) {
 }
 
 function startMistakes() {
-  const ids = shuffle(mistakeIds()).slice(0, BLOCK_SIZE);
+  if (session?.mode === 'mistakes') { location.hash = '#/quiz'; return; }
+  const ids = shuffle(mistakeIds());
   if (!ids.length) return toast('У вас немає невиправлених помилок');
   startSession('mistakes', ids);
 }
 
 function startFavorites() {
-  const ids = shuffle(favoriteIds()).slice(0, BLOCK_SIZE);
+  if (session?.mode === 'favorites') { location.hash = '#/quiz'; return; }
+  const ids = shuffle(favoriteIds());
   if (!ids.length) return toast('Ви ще не позначили жодного питання');
   startSession('favorites', ids);
 }
@@ -593,7 +595,7 @@ function renderQuiz() {
         () => { clearSession(); location.hash = '#/exam'; });
     } else {
       const back = session.mode === 'mistakes' ? '#/mistakes' : session.mode === 'favorites' ? '#/favorites' : session.mode === 'pdr' ? null : '#/topics';
-      if (session.mode === 'train' && !session.subset && Object.keys(session.answers).length) {
+      if (!session.subset && Object.keys(session.answers).length) {
         toast('Прогрес збережено — продовжите з того ж питання');
       } else {
         clearSession();
@@ -707,12 +709,12 @@ function renderBlockResult() {
   const st = last.topicId ? topicStats(last.topicId) : null;
   const wholeTopic = last.mode === 'train' && !last.subset;
   view.innerHTML = `
-    <div class="topbar"><span class="ghost"></span><div class="h-center">${wholeTopic ? 'Підсумок теми' : 'Підсумок блоку'}</div>
+    <div class="topbar"><span class="ghost"></span><div class="h-center">${wholeTopic ? 'Підсумок теми' : 'Підсумок тренування'}</div>
       <a class="circle" href="#/" aria-label="На головну">${icon.home(20)}</a></div>
     <div class="hero violet">
       <span class="chip-tag lime">${esc(short(label, 36))}</span>
       <p style="font:700 44px/1 var(--display);margin-top:8px">${ok}<span style="font-size:20px;color:#BDBDBD"> / ${last.results.length}</span></p>
-      <p class="sub" style="color:#fff;margin-top:6px">правильних відповідей ${wholeTopic ? 'у темі' : 'у блоці'}</p>
+      <p class="sub" style="color:#fff;margin-top:6px">правильних відповідей${wholeTopic ? ' у темі' : ''}</p>
       <div class="tiles">
         <div class="tile"><b>${wrong.length}</b><span>${plural(wrong.length, 'помилка', 'помилки', 'помилок')}</span></div>
         <div class="tile"><b>${st ? st.percent : pct(ok, last.results.length)}%</b><span>${st ? 'засвоєння теми' : 'результат'}</span></div>
@@ -732,7 +734,7 @@ function renderBlockResult() {
       if (wrong.length) startSession('train', wrong.map(r => r.id), { topicId: last.topicId, subset: true });
       else startTopic(last.topicId, { restart: true });
     }
-    else if (last.mode === 'mistakes') { if (mistakeIds().length) startMistakes(); else startSession('mistakes', last.ids); }
+    else if (last.mode === 'mistakes') { if (mistakeIds().length) startMistakes(); else startSession('mistakes', shuffle(last.ids)); }
     else if (last.mode === 'pdr') startSession('pdr', shuffle(last.ids), { title: last.title });
     else startFavorites();
   };
@@ -988,12 +990,14 @@ function openClauseSheet(pdr, si, ci) {
     ${ids.length ? `<div class="card" style="background:var(--muted-surface);box-shadow:none">
         <b style="font-size:14px">Питання з тестів до цього пункту: ${ids.length}</b>
         <p class="small muted" style="margin-top:4px">${esc(short(byId.get(ids[0]).q, 120))}</p></div>
-      <button class="pill lime block" id="train-clause">${icon.refresh()} Тренувати ${questionsCount(Math.min(ids.length, BLOCK_SIZE))}</button>` : ''}
+      <button class="pill lime block" id="train-clause">${icon.refresh()} Тренувати ${questionsCount(ids.length)}</button>` : ''}
     <a class="pill gray block" href="#/pdr/${si}" data-close>Увесь розділ</a>
     <button class="pill dark block" data-close>Закрити</button></div>`);
   document.getElementById('train-clause')?.addEventListener('click', () => {
     closeSheet();
-    startSession('pdr', shuffle(ids).slice(0, BLOCK_SIZE), { title: title.replace(/^п\. /, 'Пункт ') });
+    const name = title.replace(/^п\. /, 'Пункт ');
+    if (session?.mode === 'pdr' && session.title === name) { location.hash = '#/quiz'; return; }
+    startSession('pdr', shuffle(ids), { title: name });
   });
 }
 
