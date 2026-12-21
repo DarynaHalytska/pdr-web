@@ -1,0 +1,38 @@
+// Line icons in the style of the PDRTests UI Kit (24×24, 2px stroke).
+const s = (body, size = 20, extra = '') =>
+  `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"${extra}>${body}</svg>`;
+
+export const icon = {
+  close: (z = 20) => s('<circle cx="12" cy="12" r="9"/><path d="m9.5 9.5 5 5m0-5-5 5"/>', z),
+  x: (z = 14) => s('<path d="m7 7 10 10M17 7 7 17"/>', z),
+  back: (z = 20) => s('<path d="m15 5-7 7 7 7"/>', z),
+  next: (z = 20) => s('<path d="m9 5 7 7-7 7"/>', z),
+  arrow: (z = 18) => s('<path d="M7 17 17 7M8 7h9v9"/>', z),
+  star: (z = 20) => s('<path d="m12 3.5 2.6 5.3 5.9.8-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.3-4.1 5.9-.8z"/>', z),
+  starFill: (z = 20) => s('<path d="m12 3.5 2.6 5.3 5.9.8-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.3-4.1 5.9-.8z" fill="currentColor"/>', z),
+  doc: (z = 18) => s('<rect x="5" y="3" width="14" height="18" rx="3"/><path d="M9 8h6M9 12h6M9 16h4"/>', z),
+  clock: (z = 18) => s('<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M10 2h4"/>', z),
+  trophy: (z = 18) => s('<path d="M8 4h8v5a4 4 0 0 1-8 0zM8 6H5a3 3 0 0 0 3 4M16 6h3a3 3 0 0 1-3 4M12 13v4M8 20h8M10 17h4"/>', z),
+  refresh: (z = 18) => s('<path d="M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5"/>', z),
+  wand: (z = 18) => s('<path d="m4 20 11-11M14 4v2M19 9h2M18 5l-1.5 1.5M10 5.5 11 6.5M18.5 13l-1-1M13 8l3 3"/>', z),
+  gear: (z = 20) => s('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>', z),
+  expand: (z = 16) => s('<rect x="4" y="4" width="16" height="16" rx="4"/><path d="M10 14l-3 3m0 0h3m-3 0v-3M14 10l3-3m0 0h-3m3 0v3"/>', z),
+  check: (z = 14) => s('<path d="m6 12 4 4 8-8"/>', z),
+  checkCircle: (z = 16) => s('<circle cx="12" cy="12" r="9" fill="currentColor" stroke="none"/><path d="m8.5 12 2.5 2.5 4.5-5" stroke="#fff"/>', z),
+  xCircle: (z = 16) => s('<circle cx="12" cy="12" r="9" fill="currentColor" stroke="none"/><path d="m9.5 9.5 5 5m0-5-5 5" stroke="#fff"/>', z),
+  info: (z = 16) => s('<circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/>', z),
+  alert: (z = 18) => s('<circle cx="12" cy="12" r="9" fill="currentColor" stroke="none"/><path d="M12 8v5M12 16h.01" stroke="#141414"/>', z),
+  home: (z = 22) => s('<path d="M4 10.5 12 4l8 6.5V19a1 1 0 0 1-1 1h-4v-5h-6v5H5a1 1 0 0 1-1-1z"/>', z),
+  book: (z = 22) => s('<path d="M6 4h11a1 1 0 0 1 1 1v15H7a2 2 0 0 1-2-2V5a1 1 0 0 1 1-1zM5 18a2 2 0 0 1 2-2h11"/>', z),
+  mistakes: (z = 22) => s('<circle cx="12" cy="12" r="9"/><path d="m9.5 9.5 5 5m0-5-5 5"/>', z),
+  chart: (z = 22) => s('<path d="M5 20V12M10 20V8M15 20V4M20 20v-9M3 20h18"/>', z),
+  target: (z = 18) => s('<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>', z),
+  calendar: (z = 18) => s('<rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M9 3v4M15 3v4"/>', z),
+  download: (z = 18) => s('<path d="M12 4v11m0 0 4-4m-4 4-4-4M5 20h14"/>', z),
+  upload: (z = 18) => s('<path d="M12 15V4m0 0 4 4m-4-4-4 4M5 20h14"/>', z),
+  key: (z = 18) => s('<circle cx="8" cy="15" r="4"/><path d="m11 12 8-8m-3 3 2 2"/>', z),
+  moon: (z = 18) => s('<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>', z),
+  image: (z = 18) => s('<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-9 9"/>', z),
+  car: (z = 18) => s('<path d="M5 16V11l2-5h10l2 5v5M5 16h14M5 16v2M19 16v2M4 11h16"/><circle cx="8" cy="13.5" r=".5"/><circle cx="16" cy="13.5" r=".5"/>', z),
+  send: (z = 18) => s('<path d="M5 12h14M13 6l6 6-6 6"/>', z),
+};

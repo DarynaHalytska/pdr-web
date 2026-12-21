@@ -1,6 +1,6 @@
 // Offline support: the app shell and the question base are precached; question images are cached on first view
 // (or all at once from Settings). Bump SHELL_VERSION when shell files change.
-const SHELL_VERSION = 'shell-v1';
+const SHELL_VERSION = 'shell-v2';
 const IMAGES = 'pdrtests-images';
 const SHELL = [
   './',
@@ -11,6 +11,7 @@ const SHELL = [
   'js/ai.js',
   'js/data.js',
   'js/store.js',
+  'js/icons.js',
   'data/version.json',
   'fonts/Onest-Medium.ttf',
   'fonts/Onest-SemiBold.ttf',

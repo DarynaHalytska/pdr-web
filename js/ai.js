@@ -5,6 +5,8 @@
 import { clauseRefs, imageUrl, topicById } from './data.js';
 import * as store from './store.js';
 
+export const LETTERS = 'АБВГДЕЖ';
+
 export const AI_TIMEOUT_MS = 30000;
 const MAX_RULES = 8;
 const MAX_CLAUSE_TEXT = 4000;
@@ -56,7 +58,8 @@ function systemInstruction(rules, isChat) {
       `користувача про тестове питання. ${grounding} Відповідай чітко й по суті (2–5 речень).`
     : 'Ти AI-помічник для підготовки до теоретичного іспиту з ПДР України. Відповідай українською. ' +
       `${grounding} Поясни, чому правильна відповідь правильна і чому обрана користувачем відповідь хибна; ` +
-      'якщо це допомагає, коротко поясни й інші варіанти. Обов\'язково послався на номер пункту у форматі «пункт N». ' +
+      'якщо це допомагає, коротко поясни й інші варіанти. Варіанти називай літерами (А, Б, В…). ' +
+      'Обов\'язково послався на номер пункту у форматі «пункт N». ' +
       'Обсяг: 3–6 речень.';
 }
 
@@ -68,7 +71,7 @@ function context(q, selected, rules, hasImage) {
   if (hasImage) lines.push('До питання додано зображення (дорожня ситуація).');
   lines.push('Варіанти відповіді:');
   q.o.forEach((text, i) => {
-    let line = `${i + 1}. ${text}`;
+    let line = `${LETTERS[i]}. ${text}`;
     if (i === q.a) line += ' — правильна відповідь';
     if (i === selected) line += i === q.a ? ' — обрана користувачем' : ' — обрана користувачем (неправильна)';
     lines.push(line);
@@ -93,10 +96,17 @@ function context(q, selected, rules, hasImage) {
 export function clauseInfo(q) {
   const rules = rulesOf(q);
   if (rules.length === 0) return null;
-  const label = n => (/^\d/.test(n) ? `пункт ${n}` : n);
+  // Definitions in pdr-guide.json carry synthetic numbers like «1.94.трамвайна колія»; officially they are clause 1.10.
+  const label = n => {
+    const def = /^(\d+(?:\.\d+)*)\.(\p{L}.*)$/u.exec(n);
+    if (def) return `пункт ${n.startsWith('1.') ? '1.10' : def[1]} («${def[2]}»)`;
+    return /^\d/.test(n) ? `пункт ${n}` : n;
+  };
   return {
     number: rules.map(r => r.n).join(', '),
     label: rules.map(r => label(r.n)).join(', '),
+    short: label(rules[0].n).replace(/ \(«.*»\)$/, '') + (rules.length > 1 ? ` +${rules.length - 1}` : ''),
+    items: rules.map(r => ({ label: label(r.n), section: r.s, term: r.term, text: r.x })),
     text: rules.map(r => `${label(r.n).replace(/^п/, 'П')}${r.term ? ` (${r.term})` : ''}:\n${r.x}`).join('\n\n'),
   };
 }

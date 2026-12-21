@@ -1,5 +1,6 @@
 import * as store from './store.js';
 import * as ai from './ai.js';
+import { icon } from './icons.js';
 import {
   loadBase, base, byId, topicById, categoryTopics, buildTicket, shuffle, imageUrl,
   CATEGORIES, EXAM_QUESTIONS, EXAM_SECONDS, MAX_MISTAKES, BLOCK_SIZE,
@@ -7,7 +8,9 @@ import {
 
 const view = document.getElementById('view');
 const sheet = document.getElementById('sheet');
+const tabsEl = document.getElementById('tabs');
 const SESSION_KEY = 'pdrtests:session';
+const L = ai.LETTERS;
 
 // ---------- helpers ----------
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -18,6 +21,20 @@ const plural = (n, one, few, many) => {
   if (m10 === 1 && m100 !== 11) return one;
   if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return few;
   return many;
+};
+const qWord = n => plural(n, 'питання', 'питання', 'питань');
+const questionsCount = n => `${n} ${qWord(n)}`;
+const mistakesCount = n => `${n} ${plural(n, 'помилка', 'помилки', 'помилок')}`;
+const fmtDate = ms => {
+  const d = new Date(ms);
+  return `${d.toLocaleDateString('uk-UA', { day: '2-digit', month: '2-digit', year: 'numeric' })} · ${d.toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit' })}`;
+};
+const short = (t, n = 110) => (t.length > n ? `${t.slice(0, n).trimEnd()}…` : t);
+const cap = t => t.charAt(0).toUpperCase() + t.slice(1);
+const topicName = id => topicById.get(id)?.title ?? '';
+const sectionLine = s => {
+  const m = /^(\d+)\.\s*(.*)$/.exec(s || '');
+  return m ? `Розділ ${m[1]} · ${m[2]}` : (s || '');
 };
 
 function toast(text, ms = 2600) {
@@ -35,9 +52,10 @@ function applyTheme() {
 }
 matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', applyTheme);
 
-function openSheet(html, { viewer = false } = {}) {
-  sheet.className = viewer ? 'sheet viewer' : 'sheet';
-  sheet.innerHTML = viewer ? html : `<div class="panel" role="dialog" aria-modal="true">${html}</div>`;
+function openSheet(html, kind = 'bottom') {
+  sheet.className = `sheet ${kind === 'bottom' ? '' : kind}`;
+  sheet.innerHTML = kind === 'viewer' ? html
+    : `<div class="panel" role="dialog" aria-modal="true">${kind === 'bottom' ? '<div class="grabber"></div>' : ''}${html}</div>`;
   sheet.hidden = false;
 }
 function closeSheet() {
@@ -48,14 +66,35 @@ sheet.addEventListener('click', e => {
   if (e.target === sheet || e.target.closest('[data-close]')) closeSheet();
 });
 
-function confirmSheet(text, okLabel, onOk, { danger = false } = {}) {
-  openSheet(`<div class="stack">
-    <p style="font-weight:600">${esc(text)}</p>
-    <button class="btn block ${danger ? 'danger' : 'primary'}" id="confirm-ok">${esc(okLabel)}</button>
-    <button class="btn block" data-close>Скасувати</button></div>`);
-  document.getElementById('confirm-ok').onclick = () => { closeSheet(); onOk(); };
+/** Centered confirmation dialog in the style of «Скинути статистику?» (Figma 29:888). */
+function confirmDialog({ title, text = '', ok, danger = false, iconHtml = '' }, onOk) {
+  openSheet(`
+    ${iconHtml ? `<div class="icon-sq ${danger ? 'red' : 'violet'}" style="width:56px;height:56px;border-radius:50%;margin:0 auto 14px">${iconHtml}</div>` : ''}
+    <p class="title-l" style="font-size:19px;margin-bottom:8px">${esc(title)}</p>
+    ${text ? `<p class="small muted" style="margin-bottom:18px">${esc(text)}</p>` : '<div style="height:10px"></div>'}
+    <div class="row"><button class="pill gray grow" data-close>Скасувати</button>
+    <button class="pill ${danger ? 'red' : 'dark'} grow" id="dlg-ok">${esc(ok)}</button></div>`, 'dialog');
+  document.getElementById('dlg-ok').onclick = () => { closeSheet(); onOk(); };
 }
 
+const TABS = [
+  ['home', '#/', 'Головна', icon.home],
+  ['topics', '#/topics', 'Теми', icon.book],
+  ['mistakes', '#/mistakes', 'Помилки', icon.mistakes],
+  ['stats', '#/stats', 'Статистика', icon.chart],
+];
+function setTabs(active) {
+  document.body.classList.toggle('no-tabs', !active);
+  tabsEl.innerHTML = TABS.map(([id, href, label, ic]) =>
+    `<a href="${href}" class="${id === active ? 'active' : ''}" ${id === active ? 'aria-current="page"' : ''}>${ic(22)}<span>${label}</span></a>`).join('');
+}
+
+function goBack(fallback = '#/') {
+  if (history.length > 1) history.back();
+  else location.hash = fallback;
+}
+
+// ---------- derived data ----------
 function topicStats(topicId) {
   const qs = base.byTopic.get(topicId) || [];
   const p = store.get().progress;
@@ -75,10 +114,19 @@ function mistakeIds() {
     .sort((a, b) => p[b].t - p[a].t);
 }
 
-function setTabs(active) {
-  document.body.classList.toggle('no-tabs', !active);
-  document.querySelectorAll('#tabs a').forEach(a => a.classList.toggle('active', a.dataset.tab === active));
+function favoriteIds() {
+  const f = store.get().favorites;
+  return Object.keys(f).filter(id => byId.has(id)).sort((a, b) => f[b] - f[a]);
 }
+
+/** Topic to suggest next: the weakest started one, else the first not started. */
+function nextTopic() {
+  const list = categoryTopics(store.get().category).map(t => ({ t, st: topicStats(t.id) }));
+  const started = list.filter(x => x.st.answered > 0 && x.st.correct < x.st.total).sort((a, b) => a.st.percent - b.st.percent);
+  return started[0] || list.find(x => x.st.answered === 0) || list[0];
+}
+
+const pctClass = st => (st.answered === 0 ? 'none' : st.percent >= 70 ? 'good' : st.percent >= 50 ? 'mid' : 'low');
 
 // ---------- session (training / exam in progress) ----------
 let session = null;
@@ -117,21 +165,29 @@ function startMistakes() {
   startSession('mistakes', ids);
 }
 
+function startFavorites() {
+  const ids = shuffle(favoriteIds()).slice(0, BLOCK_SIZE);
+  if (!ids.length) return toast('Ви ще не позначили жодного питання');
+  startSession('favorites', ids);
+}
+
 function startExam() {
   const ids = buildTicket(store.get().category);
   if (ids.length < EXAM_QUESTIONS) return toast('Недостатньо питань для білета цієї категорії.');
   startSession('exam', ids, { category: store.get().category });
 }
 
-// ---------- views ----------
+// ---------- router ----------
 const routes = [
   [/^#?\/?$/, renderHome],
-  [/^#\/topics$/, renderTopics],
+  [/^#\/topics(?:\?f=(\w+))?$/, m => renderTopics(m[1] || 'all')],
   [/^#\/mistakes$/, renderMistakes],
-  [/^#\/history$/, renderHistory],
+  [/^#\/favorites$/, renderFavorites],
+  [/^#\/stats$/, renderStats],
+  [/^#\/exam$/, renderExamStart],
   [/^#\/settings$/, renderSettings],
   [/^#\/quiz$/, renderQuiz],
-  [/^#\/result$/, renderResult],
+  [/^#\/result$/, renderBlockResult],
   [/^#\/exam-result\/(\d+)$/, m => renderExamResult(Number(m[1]))],
   [/^#\/q\/([^/?]+)(?:\?s=(-?\d+))?$/, m => renderReview(decodeURIComponent(m[1]), m[2] === undefined ? null : Number(m[2]))],
 ];
@@ -151,76 +207,88 @@ function route() {
   location.hash = '#/';
 }
 
+// ---------- Головна (Figma 53:750, 53:842) ----------
 function renderHome() {
   setTabs('home');
   const s = store.get();
-  const topics = categoryTopics(s.category);
-  let total = 0, correct = 0, answered = 0;
-  for (const t of topics) {
-    const st = topicStats(t.id);
-    total += st.total; correct += st.correct; answered += st.answered;
-  }
-  const mistakes = mistakeIds().length;
-  const lastExam = [...s.exams].reverse().find(e => e.category === s.category);
+  const next = nextTopic();
+  const fav = favoriteIds().length;
+  const lastExam = s.exams[s.exams.length - 1];
   const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
-  const resume = session && session.mode !== 'review';
+  const isNew = Object.keys(s.progress).length === 0;
 
   view.innerHTML = `
-    <div class="head"><h1>PDRTests</h1><span class="chip on" aria-label="Категорія">Категорія ${esc(s.category)}</span></div>
+    <div class="topbar"><span class="brand grow">PDRTests</span>
+      <a class="circle" href="#/settings" aria-label="Налаштування">${icon.gear()}</a></div>
     <div class="stack">
-      ${resume ? `<a class="card tap row" href="#/quiz"><div class="grow"><h3>${session.mode === 'exam' ? 'Продовжити іспит' : 'Продовжити тренування'}</h3>
-        <p class="muted small">Питання ${session.cur + 1} з ${session.ids.length}</p></div><span class="chev">›</span></a>` : ''}
-      <div class="hero stack">
-        <p class="muted small">Пробний іспит як у ГСЦ МВС</p>
-        <h2>20 питань · 20 хвилин · до 2 помилок</h2>
-        <div class="row" style="gap:12px">
-          <div class="grow"><div class="bar"><i style="width:${pct(correct, total)}%"></i></div></div>
-          <b>${pct(correct, total)}%</b>
-        </div>
-        <p class="muted small">Опрацьовано правильно ${correct} з ${total} питань категорії ${esc(s.category)}</p>
-        <button class="btn primary block" data-action="exam">Почати іспит</button>
+      ${session ? `<a class="card row" href="#/quiz">
+        <span class="icon-sq lime">${session.mode === 'exam' ? icon.clock() : icon.book(18)}</span>
+        <span class="grow"><b>${session.mode === 'exam' ? 'Продовжити іспит' : 'Продовжити тренування'}</b>
+        <span class="small muted" style="display:block">Питання ${session.cur + 1} з ${session.ids.length}</span></span>
+        <span class="chev">${icon.next()}</span></a>` : ''}
+      <div class="hero">
+        <p class="kicker">${isNew ? 'Перший крок' : 'Наступний крок'}</p>
+        <p class="title-l">${esc(next.t.title)}</p>
+        ${isNew ? `<p class="sub">Розділ ${esc(next.t.code)} · ${questionsCount(next.st.total)}</p><div style="height:14px"></div>`
+          : `<div class="progress"><div class="track"><i style="width:${next.st.percent}%"></i></div><span>${next.st.percent}%</span></div>`}
+        <button class="pill lime block" data-action="next-topic">Тренувати ${BLOCK_SIZE} питань</button>
       </div>
-      <div class="stat-grid">
-        <div class="stat"><b>${answered}</b><span class="muted small">відповідей</span></div>
-        <div class="stat"><b>${mistakes}</b><span class="muted small">помилок</span></div>
-        <div class="stat"><b>${lastExam ? `${lastExam.correct}/${lastExam.total}` : '—'}</b><span class="muted small">останній іспит</span></div>
+      <div class="grid2">
+        <a class="card stat-card" href="#/favorites">
+          <div class="top"><span class="icon-sq amber">${icon.starFill(18)}</span>${icon.arrow(16)}</div>
+          <span class="lbl">Обране</span>
+          <span class="big">${fav}<small>${qWord(fav)}</small></span>
+        </a>
+        <a class="card stat-card" href="#/exam">
+          <div class="top"><span class="icon-sq ${lastExam ? (lastExam.passed ? 'green' : 'red') : 'gray'}">${icon.trophy()}</span>${icon.arrow(16)}</div>
+          <span class="lbl">Останній іспит</span>
+          <span class="big">${lastExam ? `${lastExam.correct}/${lastExam.total}` : '—'}</span>
+          <span>${lastExam ? `<span class="badge ${lastExam.passed ? 'ok' : 'bad'}">${lastExam.passed ? 'Складено' : 'Не складено'}</span>` : '<span class="badge gray">Ще не було</span>'}</span>
+        </a>
       </div>
-      <a class="card tap row" href="#/topics"><div class="grow"><h3>Тренування за темами</h3><p class="muted small">${topics.length} тем, блоки по ${BLOCK_SIZE} питань з поясненнями</p></div><span class="chev">›</span></a>
-      <button class="card tap row" style="border:0;text-align:left;width:100%" data-action="mistakes"><div class="grow"><h3>Мої помилки</h3><p class="muted small">${mistakes ? `${mistakes} ${plural(mistakes, 'питання', 'питання', 'питань')} на повторення` : 'У вас немає невиправлених помилок'}</p></div><span class="chev">›</span></button>
-      <a class="card tap row" href="#/history"><div class="grow"><h3>Історія іспитів</h3><p class="muted small">${s.exams.length ? `Спроб: ${s.exams.length}` : 'Ви ще не проходили пробний іспит'}</p></div><span class="chev">›</span></a>
-      ${ai.hasKey() ? '' : `<a class="card tap" href="#/settings" style="background:var(--ai-card)"><h3>AI-пояснення помилок</h3><p class="small muted">Додайте безкоштовний ключ Gemini в «Налаштуваннях», щоб AI пояснював кожну помилку з посиланням на пункт ПДР.</p></a>`}
-      ${standalone ? '' : `<div class="notice">На iPhone: у Safari натисніть «Поділитися» → «На початковий екран», і PDRTests відкриватиметься як застосунок, навіть без інтернету.</div>`}
+      <a class="exam-pill" href="#/exam">
+        ${icon.clock(22)}
+        <span class="grow"><b>Пробний іспит</b><span>20 питань · 20 хв · ≤2 помилки</span></span>
+        <span class="circle dark" style="width:38px;height:38px;color:var(--lime)">${icon.arrow(16)}</span>
+      </a>
+      ${ai.hasKey() ? '' : `<a class="card row" href="#/settings">
+        <span class="wand">${icon.wand(16)}</span>
+        <span class="grow small"><b style="display:block;font-size:14px">AI-помічник</b>Додайте безкоштовний ключ Gemini, щоб AI пояснював помилки з посиланням на пункт ПДР.</span>
+        <span class="chev">${icon.next()}</span></a>`}
+      ${standalone ? '' : `<div class="notice">${icon.info()}<span>У Safari натисніть «Поділитися» → «На початковий екран», щоб відкривати PDRTests як застосунок.</span></div>`}
     </div>`;
-  view.querySelector('[data-action="exam"]').onclick = () => {
-    if (session?.mode === 'exam') return (location.hash = '#/quiz');
-    startExam();
-  };
-  view.querySelector('[data-action="mistakes"]').onclick = startMistakes;
+  view.querySelector('[data-action="next-topic"]').onclick = () => startTopic(next.t.id);
 }
 
-function renderTopics() {
+// ---------- Теми ПДР (Figma 22:222) ----------
+function renderTopics(filter) {
   setTabs('topics');
-  const s = store.get();
-  const items = categoryTopics(s.category).map(t => {
-    const st = topicStats(t.id);
-    return `<button class="card tap topic" style="border:0;width:100%;text-align:left" data-topic="${t.id}">
-      <span class="num">${esc(t.code)}</span>
-      <span class="grow stack" style="gap:6px">
-        <span class="title">${esc(t.title)}</span>
-        <span class="bar"><i style="width:${st.percent}%"></i></span>
-        <span class="muted small">${st.correct} з ${st.total} правильно · відповідей: ${st.answered}</span>
-      </span>
-      <span class="pct">${st.percent}%</span></button>`;
-  }).join('');
-  view.innerHTML = `<div class="head"><h1>Теми</h1></div>
-    <p class="muted small" style="margin:-8px 4px 12px">Блок — ${BLOCK_SIZE} питань, на які ви ще не відповіли правильно. Категорія ${esc(s.category)}.</p>
-    <div class="stack">${items}</div>`;
+  const all = categoryTopics(store.get().category).map(t => ({ t, st: topicStats(t.id) }));
+  const weak = all.filter(x => x.st.answered > 0 && x.st.percent < 50);
+  const fresh = all.filter(x => x.st.answered === 0);
+  const list = filter === 'weak' ? weak : filter === 'new' ? fresh : all;
+  const f = (id, label, n) => `<a class="filter ${filter === id ? 'on' : ''}" href="#/topics${id === 'all' ? '' : `?f=${id}`}">${label} · ${n}</a>`;
+
+  view.innerHTML = `
+    <div class="topbar"><h1 class="title-xl grow">Теми ПДР</h1>
+      <a class="circle" href="#/settings" aria-label="Налаштування">${icon.gear()}</a></div>
+    <div class="filters">${f('all', 'Усі', all.length)}${f('weak', 'Слабкі', weak.length)}${f('new', 'Не розпочаті', fresh.length)}</div>
+    <div class="stack">
+      ${list.length ? list.map(({ t, st }) => `
+        <button class="card topic-row" data-topic="${t.id}">
+          <span class="pct-badge ${pctClass(st)}">${st.percent}%</span>
+          <span class="grow"><span class="t" style="display:block">${esc(t.title)}</span>
+          <span class="s" style="display:block">Розділ ${esc(t.code)} · ${questionsCount(st.total)}${st.answered === 0 ? ' · Не розпочато' : ''}</span></span>
+          <span class="circle dark sm">${icon.next(18)}</span>
+        </button>`).join('') : `<div class="card center muted" style="padding:28px">${filter === 'weak' ? 'Слабких тем немає — так тримати!' : 'Усі теми вже розпочато.'}</div>`}
+    </div>`;
   view.querySelectorAll('[data-topic]').forEach(b => {
     b.onclick = () => {
       const id = Number(b.dataset.topic);
       const st = topicStats(id);
       if (st.correct === st.total) {
-        confirmSheet('Усі питання теми вже опрацьовано правильно. Повторити 10 випадкових питань?', 'Повторити', () => startTopic(id, { repeat: true }));
+        confirmDialog({ title: 'Тему опрацьовано', text: 'Усі питання теми вже мають правильну відповідь. Повторити 10 випадкових?', ok: 'Повторити', iconHtml: icon.refresh(24) },
+          () => startTopic(id, { repeat: true }));
       } else {
         startTopic(id);
       }
@@ -228,38 +296,178 @@ function renderTopics() {
   });
 }
 
+// ---------- Мої помилки (Figma 26:507) ----------
 function renderMistakes() {
   setTabs('mistakes');
   const ids = mistakeIds();
-  const list = ids.map(id => {
-    const q = byId.get(id);
-    const t = topicById.get(q.t);
-    return `<a class="list-item" style="display:block;color:inherit;text-decoration:none" href="#/q/${encodeURIComponent(id)}?s=${store.get().progress[id].s ?? -1}">
-      <p class="small muted">Тема ${esc(t.code)} · питання ${q.n}</p>
-      <p style="font-weight:600">${esc(q.q.length > 140 ? `${q.q.slice(0, 140)}…` : q.q)}</p></a>`;
-  }).join('');
-  view.innerHTML = `<div class="head"><h1>Мої помилки</h1></div>
-    ${ids.length ? `<div class="stack">
-      <button class="btn primary block" data-action="train">Тренувати помилки (${Math.min(ids.length, BLOCK_SIZE)})</button>
-      <p class="muted small" style="margin:0 4px">Питання зникає зі списку, щойно ви відповісте на нього правильно.</p>
-      <div class="card" style="padding:4px 16px">${list}</div></div>`
-    : '<div class="empty card">У вас немає невиправлених помилок</div>'}`;
+  const p = store.get().progress;
+  view.innerHTML = `
+    <div class="topbar"><h1 class="title-xl grow">Мої помилки</h1>
+      ${ids.length ? '<button class="pill lime sm" data-action="train">Тренувати</button>' : ''}</div>
+    ${ids.length ? `<div class="stack">${ids.map(id => {
+      const q = byId.get(id);
+      return `<a class="card" href="#/q/${encodeURIComponent(id)}?s=${p[id].s ?? -1}">
+        <span class="chip-tag red">${esc(topicName(q.t))}</span>
+        <p style="font-weight:600;font-size:14px">${esc(short(q.q, 150))}</p></a>`;
+    }).join('')}</div>
+    <p class="small muted center" style="margin-top:14px">Питання зникає зі списку, щойно ви відповісте на нього правильно.</p>`
+    : `<div class="empty-state"><div class="big-circle" style="color:var(--ok)">${icon.check(36)}</div>
+        <h2>Чисто!</h2><p class="muted">У вас немає невиправлених помилок</p></div>`}`;
   view.querySelector('[data-action="train"]')?.addEventListener('click', startMistakes);
 }
 
-function renderHistory() {
-  setTabs('home');
-  const exams = [...store.get().exams].map((e, i) => ({ ...e, i })).reverse();
-  view.innerHTML = `<div class="head"><a class="icon-btn" href="#/" aria-label="Назад">‹</a><h1>Історія іспитів</h1></div>
-    ${exams.length ? `<div class="card" style="padding:4px 16px">${exams.map(e => `
-      <a class="list-item row" style="color:inherit;text-decoration:none" href="#/exam-result/${e.i}">
-        <div class="grow"><p style="font-weight:700;color:${e.passed ? 'var(--ok)' : 'var(--bad)'}">${e.passed ? 'СКЛАДЕНО' : 'НЕ СКЛАДЕНО'}</p>
-        <p class="muted small">${new Date(e.at).toLocaleString('uk-UA', { dateStyle: 'medium', timeStyle: 'short' })} · категорія ${esc(e.category)} · ${mmss(e.seconds)}</p></div>
-        <b>${e.correct}/${e.total}</b></a>`).join('')}</div>`
-    : '<div class="empty card">Ви ще не проходили пробний іспит</div>'}`;
+// ---------- Обране (Figma 26:561, 26:626) ----------
+function renderFavorites() {
+  setTabs(null);
+  const ids = favoriteIds();
+  view.innerHTML = `
+    <div class="topbar"><button class="circle" data-action="back" aria-label="Назад">${icon.back()}</button>
+      <div class="h-center">Обране<small>${questionsCount(ids.length)}</small></div><span class="ghost"></span></div>
+    ${ids.length ? `<div class="stack">${ids.map(id => {
+      const q = byId.get(id);
+      return `<div class="card q-card">
+        <a class="grow" href="#/q/${encodeURIComponent(id)}"><span class="chip-tag">${esc(topicName(q.t))}</span>
+          <p class="qt">${esc(short(q.q, 150))}</p></a>
+        <button class="star-btn" data-unstar="${esc(id)}" aria-label="Прибрати з обраного">${icon.starFill(18)}</button>
+      </div>`;
+    }).join('')}</div>`
+    : `<div class="empty-state"><div class="big-circle">${icon.star(36)}</div><h2>Поки порожньо</h2>
+        <p>Ви ще не позначили жодного питання</p>
+        <p class="small muted" style="margin-top:8px;font-weight:500">Натисніть ☆ у верхньому куті питання, щоб додати його сюди.</p></div>`}
+    <div class="bottom-bar"><div class="inner">
+      <button class="pill lime" data-action="train" ${ids.length ? '' : 'disabled'}>${icon.refresh()} Тренувати обране</button>
+    </div></div>`;
+  view.querySelector('[data-action="back"]').onclick = () => goBack();
+  view.querySelector('[data-action="train"]').onclick = startFavorites;
+  view.querySelectorAll('[data-unstar]').forEach(b => b.onclick = () => {
+    store.toggleFavorite(b.dataset.unstar);
+    renderFavorites();
+    toast('Прибрано з обраного');
+  });
 }
 
-// ---------- quiz (training, mistakes, exam) ----------
+// ---------- Статистика (Figma 29:699, 29:812) ----------
+function renderStats() {
+  setTabs('stats');
+  const s = store.get();
+  const all = categoryTopics(s.category).map(t => ({ t, st: topicStats(t.id) }));
+  const total = all.reduce((a, x) => a + x.st.total, 0);
+  const correct = all.reduce((a, x) => a + x.st.correct, 0);
+  const started = all.filter(x => x.st.answered > 0);
+  const chartSet = (started.length ? [...started].sort((a, b) => b.st.answered - a.st.answered) : all).slice(0, 7);
+  const weakest = started.length ? [...started].sort((a, b) => a.st.percent - b.st.percent)[0] : null;
+  const maxPct = Math.max(1, ...chartSet.map(x => x.st.percent));
+  const exams = s.exams.slice(-4);
+  const passed = exams.filter(e => e.passed).length;
+  const mistakes = mistakeIds().length;
+  const notStarted = all.length - started.length;
+  const abbr = t => { const w = t.split(/[\s,(]+/)[0]; return w.length > 6 ? `${w.slice(0, 5)}.` : w; };
+
+  view.innerHTML = `
+    <div class="topbar"><h1 class="title-xl grow">Твоя<br>статистика</h1>
+      <a class="circle" href="#/settings" aria-label="Налаштування">${icon.gear()}</a></div>
+    <div class="stack">
+      <div class="card" style="padding:18px">
+        <div class="row"><span style="color:var(--accent)">${icon.target()}</span><b class="grow" style="font-size:14px">Засвоєння тем</b>
+          <span class="big" style="font-size:32px">${pct(correct, total)}<small style="font-size:14px;color:var(--ink);font-weight:700">%</small></span></div>
+        <div class="chart">${chartSet.map(x => {
+          const w = weakest && x.t.id === weakest.t.id;
+          return `<div class="col"><div class="bar ${w ? 'weak' : ''}" style="height:${Math.max(10, Math.round((x.st.percent / maxPct) * 100))}%"></div>
+            <span class="lbl ${w ? 'weak' : ''}">${esc(abbr(x.t.title))}</span></div>`;
+        }).join('')}</div>
+        <p class="small" style="margin-top:12px;font-weight:600">${weakest ? `● ${esc(weakest.t.title)} — ${weakest.st.percent}%, найслабша тема` : 'Почніть тренування, щоб побачити прогрес за темами.'}</p>
+      </div>
+      <div class="grid2" style="align-items:stretch">
+        <div class="stack">
+          <a class="card" href="#/mistakes"><p class="row small" style="font-weight:600;gap:6px;color:var(--bad)">${icon.xCircle(14)}<span style="color:var(--ink)">Помилки</span></p>
+            <p class="big" style="margin-top:12px">${mistakes}<small>${qWord(mistakes)}</small></p></a>
+          <a class="card" href="#/topics?f=new"><p class="row small" style="font-weight:600;gap:6px;color:var(--accent)">${icon.book(14)}<span style="color:var(--ink)">Не розпочато</span></p>
+            <p class="big" style="margin-top:12px">${notStarted}<small>${plural(notStarted, 'тема', 'теми', 'тем')}</small></p></a>
+        </div>
+        <a class="card" href="#/exam"><p class="row small" style="font-weight:600;gap:6px">${icon.clock(14)}<span>Іспити</span></p>
+          ${exams.length ? `<div class="exam-bars">${exams.map(e => `<i class="${e.passed ? '' : 'f'}"></i>`).join('')}</div>
+            <p class="big">${passed}/${exams.length}<small>складено</small></p>`
+            : '<p class="small muted" style="margin-top:12px">Ви ще не проходили пробний іспит</p>'}
+        </a>
+      </div>
+      <p class="group-label">Навчання</p>
+      <div class="card menu">
+        ${menuRow('#/exam', icon.calendar(), 'Історія іспитів', s.exams.length ? `${s.exams.length} ${plural(s.exams.length, 'завершений іспит', 'завершені іспити', 'завершених іспитів')}` : 'Ще не було')}
+        ${menuRow('#/mistakes', icon.close(18), 'Мої помилки', questionsCount(mistakes))}
+        ${menuRow('#/favorites', icon.star(18), 'Обране', questionsCount(favoriteIds().length))}
+        ${menuRow('#/settings', icon.gear(18), 'Налаштування', `Категорія ${s.category} · AI · дані`)}
+      </div>
+    </div>`;
+}
+
+function menuRow(href, ic, title, sub) {
+  return `<a class="menu-row" href="${href}"><span class="icon-sq gray">${ic}</span>
+    <span class="grow"><b>${esc(title)}</b>${sub ? `<span>${esc(sub)}</span>` : ''}</span><span class="chev">${icon.next(18)}</span></a>`;
+}
+
+// ---------- Пробний іспит — старт та історія (Figma 27:538) ----------
+function renderExamStart() {
+  setTabs(null);
+  const exams = [...store.get().exams].map((e, i) => ({ ...e, i })).reverse();
+  const inExam = session?.mode === 'exam';
+  view.innerHTML = `
+    <div class="topbar"><button class="circle" data-action="back" aria-label="Назад">${icon.back()}</button>
+      <h1 class="title-l grow" style="font-size:24px">Пробний іспит</h1></div>
+    <div class="hero violet">
+      <div class="tiles" style="margin-top:0">
+        <div class="tile"><b>20</b><span>питань</span></div>
+        <div class="tile"><b>20</b><span>хвилин</span></div>
+        <div class="tile"><b>≤2</b><span>помилки</span></div>
+      </div>
+      <button class="pill lime block" style="margin-top:14px" data-action="start">${inExam ? 'Продовжити іспит' : 'Почати іспит'} ${icon.arrow(16)}</button>
+      <p class="sub center" style="margin-top:10px">Категорія ${esc(store.get().category)} · 10 ПДР · 4 безпека · 4 будова ТЗ · 2 домедична</p>
+    </div>
+    <p class="section-title">Історія іспитів</p>
+    ${exams.length ? `<div class="stack">${exams.map(e => `
+      <a class="card hist-row" href="#/exam-result/${e.i}">
+        <span class="icon-sq ${e.passed ? 'green' : 'red'}" style="width:42px;height:42px">${e.passed ? icon.trophy() : icon.xCircle(18)}</span>
+        <span class="grow"><span class="badge ${e.passed ? 'ok' : 'bad'}">${e.passed ? 'Складено' : 'Не складено'}</span>
+          <span class="small muted" style="display:block;margin-top:4px">${fmtDate(e.at)}</span></span>
+        <span class="r">${mistakesCount(e.total - e.correct)}<span>${mmss(e.seconds)}</span></span>
+      </a>`).join('')}</div>`
+    : '<div class="card center muted" style="padding:28px">Ви ще не проходили пробний іспит</div>'}`;
+  view.querySelector('[data-action="back"]').onclick = () => { location.hash = '#/'; };
+  view.querySelector('[data-action="start"]').onclick = () => (inExam ? (location.hash = '#/quiz') : startExam());
+}
+
+// ---------- question screen: training, mistakes, favorites, exam (Figma 22:330, 22:413, 27:640) ----------
+function quizTitle() {
+  if (session.mode === 'mistakes') return 'Мої помилки';
+  if (session.mode === 'favorites') return 'Обране';
+  return topicName(session.topicId);
+}
+
+function starButton(id) {
+  const on = store.isFavorite(id);
+  return `<button class="circle ${on ? 'star-on' : ''}" data-action="star" aria-pressed="${on}" aria-label="${on ? 'Прибрати з обраного' : 'Додати в обране'}">${on ? icon.starFill() : icon.star()}</button>`;
+}
+
+function bindStar(id) {
+  const btn = view.querySelector('[data-action="star"]');
+  if (!btn) return;
+  btn.onclick = () => {
+    const on = store.toggleFavorite(id);
+    btn.outerHTML = starButton(id);
+    bindStar(id);
+    toast(on ? 'Додано в обране' : 'Прибрано з обраного', 1600);
+  };
+}
+
+function imagesHtml(q, caption) {
+  return (q.i || []).map(n => `<div class="qimg-wrap"><img class="qimg" src="${imageUrl(n)}" alt="Ілюстрація до питання" data-zoom="${esc(n)}" data-caption="${esc(caption)}">
+    <button class="expand" data-zoom="${esc(n)}" data-caption="${esc(caption)}" aria-label="На весь екран">${icon.expand()}</button></div>`).join('');
+}
+
+function clauseButton(q) {
+  const clause = ai.clauseInfo(q);
+  return clause ? `<button class="pill" data-action="clause">${icon.doc()} ${esc(short(cap(clause.short), 24))}</button>` : '<span class="grow"></span>';
+}
+
 function renderQuiz() {
   if (!session) return (location.hash = '#/');
   setTabs(null);
@@ -269,68 +477,74 @@ function renderQuiz() {
   const q = byId.get(session.ids[session.cur]);
   const sel = session.answers[session.cur];
   const answered = sel !== undefined;
-  const title = exam ? 'Іспит' : session.mode === 'mistakes' ? 'Мої помилки' : `Тема ${topicById.get(session.topicId)?.code ?? ''}`;
+  const wrong = answered && !exam && sel !== q.a;
+  const last = session.cur === session.ids.length - 1;
+  const answeredCount = Object.keys(session.answers).length;
 
-  const cells = session.ids.map((id, i) => {
+  const dots = session.ids.map((id, i) => {
     const a = session.answers[i];
     let cls = '';
-    if (a !== undefined) cls = exam ? 'done' : (a === byId.get(id).a ? 'ok' : 'bad');
-    return `<button class="cell ${cls} ${i === session.cur ? 'cur' : ''}" data-cell="${i}" aria-label="Питання ${i + 1}">${i + 1}</button>`;
+    if (i === session.cur) cls = exam ? 'cur exam' : (a === undefined ? 'cur' : (a === byId.get(id).a ? 'ok' : 'bad'));
+    else if (a !== undefined) cls = exam ? 'done' : (a === byId.get(id).a ? 'ok' : 'bad');
+    return `<button class="dot ${cls}" data-cell="${i}" aria-label="Питання ${i + 1}" ${i === session.cur ? 'aria-current="true"' : ''}>${i + 1}</button>`;
   }).join('');
 
   const opts = q.o.map((text, i) => {
-    let cls = '';
+    let cls = '', mark = '';
     if (answered) {
       if (exam) cls = i === sel ? 'sel' : '';
-      else if (i === q.a) cls = 'ok';
-      else if (i === sel) cls = 'bad';
+      else if (i === q.a) { cls = 'ok'; mark = `<span style="color:var(--ok)">${icon.checkCircle(18)}</span>`; }
+      else if (i === sel) { cls = 'bad'; mark = `<span style="color:var(--bad)">${icon.xCircle(18)}</span>`; }
+      else cls = 'dim';
     }
-    return `<button class="opt ${cls}" data-opt="${i}" ${answered ? 'disabled' : ''}><span class="n">${i + 1}</span><span>${esc(text)}</span></button>`;
+    return `<button class="opt ${cls}" data-opt="${i}" ${answered ? 'disabled' : ''}><span class="l">${L[i]}</span><span class="txt">${esc(text)}</span>${mark}</button>`;
   }).join('');
 
-  const last = session.cur === session.ids.length - 1;
-  const wrong = answered && !exam && sel !== q.a;
+  const caption = `Питання ${session.cur + 1} з ${session.ids.length}${exam ? '' : ` · ${quizTitle()}`}`;
 
   view.innerHTML = `
-    <div class="head">
-      <button class="icon-btn" data-action="quit" aria-label="Вийти">✕</button>
-      <div class="grow"><h3>${esc(title)}</h3><p class="muted small">Питання ${session.cur + 1} з ${session.ids.length}</p></div>
-      ${exam ? `<span class="timer" id="timer">--:--</span>` : ''}
+    <div class="topbar">
+      <button class="circle" data-action="quit" aria-label="${exam ? 'Перервати іспит' : 'Закрити'}">${icon.close()}</button>
+      ${exam ? `<div class="grow center"><span class="timer" id="timer">${icon.clock()}<span>--:--</span></span></div>`
+        : `<div class="h-center">${esc(short(quizTitle(), 40))}</div>`}
+      ${starButton(q.id)}
     </div>
-    <div class="cells">${cells}</div>
-    <div class="stack">
-      ${(q.i || []).map(n => `<img class="qimg" src="${imageUrl(n)}" alt="Ілюстрація до питання" data-zoom="${esc(n)}">`).join('')}
-      <p class="qtext">${esc(q.q)}</p>
-      <div class="opts">${opts}</div>
-      ${answered && !exam ? `<div class="verdict ${wrong ? 'bad' : 'ok'}">${wrong ? `Неправильно. Правильна відповідь — ${q.a + 1}.` : 'Правильно!'}</div>` : ''}
-      ${answered && !exam ? helpBlock(q, sel, wrong) : ''}
-    </div>
-    <div class="footer-actions">
-      ${exam ? `<button class="btn" data-action="prev" ${session.cur === 0 ? 'disabled' : ''}>Назад</button>
-                <button class="btn ${last ? 'primary' : 'dark'}" data-action="${last ? 'finish' : 'next'}">${last ? 'Завершити іспит' : 'Далі'}</button>`
-      : `<button class="btn ${answered ? 'primary' : ''}" data-action="${last ? 'finish' : 'next'}" ${answered ? '' : 'disabled'}>${last ? 'Завершити' : 'Далі'}</button>`}
-    </div>
-    ${exam && !last ? '<button class="btn block" style="margin-top:8px;background:transparent" data-action="finish">Завершити іспит</button>' : ''}`;
+    <div class="q-meta">Питання ${session.cur + 1} з ${session.ids.length}${exam ? `<span>Відповідей: ${answeredCount}</span>` : ''}</div>
+    <div class="dots">${dots}</div>
+    <p class="qtext">${esc(q.q)}</p>
+    ${imagesHtml(q, caption)}
+    <div class="opts">${opts}</div>
+    ${wrong ? `<div id="ai-out">${aiButtonHtml()}</div>` : ''}
+    <div class="bottom-bar"><div class="inner">
+      ${exam ? `<button class="circle" data-action="prev" aria-label="Попереднє питання" ${session.cur === 0 ? 'disabled' : ''}>${icon.back()}</button>
+        <button class="pill soft-violet" data-action="finish">Завершити іспит</button>
+        <button class="circle dark" data-action="next" aria-label="Наступне питання" ${last ? 'disabled' : ''}>${icon.next()}</button>`
+      : `${clauseButton(q)}
+        <button class="circle dark" data-action="${last ? 'finish' : 'next'}" aria-label="${last ? 'Завершити блок' : 'Далі'}" ${answered ? '' : 'disabled'}>${last ? icon.check(20) : icon.next()}</button>`}
+    </div></div>`;
 
-  view.querySelector('.cell.cur')?.scrollIntoView({ inline: 'center', block: 'nearest' });
+  view.querySelector('.dot[aria-current]')?.scrollIntoView({ inline: 'center', block: 'nearest' });
   view.querySelectorAll('[data-cell]').forEach(b => {
     b.onclick = () => { session.cur = Number(b.dataset.cell); saveSession(); renderQuiz(); };
   });
-  view.querySelectorAll('[data-opt]').forEach(b => {
-    b.onclick = () => answer(Number(b.dataset.opt));
-  });
+  view.querySelectorAll('[data-opt]').forEach(b => { b.onclick = () => answer(Number(b.dataset.opt)); });
   bindZoom();
-  bindHelp(q, sel);
+  bindStar(q.id);
+  bindClause(q);
+  if (wrong) bindAi(q, sel);
+
   view.querySelector('[data-action="quit"]').onclick = () => {
     if (exam) {
-      confirmSheet('Перервати іспит? Результат не буде збережено.', 'Перервати', () => { clearSession(); location.hash = '#/'; }, { danger: true });
+      confirmDialog({ title: 'Перервати іспит?', text: 'Результат цієї спроби не буде збережено.', ok: 'Перервати', danger: true, iconHtml: icon.close(24) },
+        () => { clearSession(); location.hash = '#/exam'; });
     } else {
+      const back = session.mode === 'mistakes' ? '#/mistakes' : session.mode === 'favorites' ? '#/favorites' : '#/topics';
       clearSession();
-      history.length > 1 ? history.back() : (location.hash = '#/');
+      location.hash = back;
     }
   };
   view.querySelector('[data-action="next"]')?.addEventListener('click', () => {
-    session.cur = exam ? nextUnanswered(session.cur) : session.cur + 1;
+    session.cur = Math.min(session.cur + 1, session.ids.length - 1);
     saveSession();
     renderQuiz();
     scrollTo(0, 0);
@@ -339,20 +553,25 @@ function renderQuiz() {
     session.cur = Math.max(0, session.cur - 1);
     saveSession();
     renderQuiz();
+    scrollTo(0, 0);
   });
-  view.querySelectorAll('[data-action="finish"]').forEach(b => b.addEventListener('click', () => {
+  view.querySelector('[data-action="finish"]')?.addEventListener('click', () => {
     if (!exam) return finishTraining();
     const missing = session.ids.length - Object.keys(session.answers).length;
-    if (missing > 0) confirmSheet('У вас залишилися запитання без відповіді. Завершити тест?', 'Завершити', () => finishExam(false));
-    else finishExam(false);
-  }));
+    if (missing > 0) {
+      confirmDialog({ title: 'Завершити іспит?', text: 'У вас залишилися запитання без відповіді. Завершити тест?', ok: 'Завершити', iconHtml: icon.info(24) },
+        () => finishExam(false));
+    } else {
+      finishExam(false);
+    }
+  });
 
   if (exam) {
     const tick = () => {
       if (!session || session.mode !== 'exam') { clearInterval(timerHandle); return; }
       const left = Math.max(0, Math.round((session.expiresAt - Date.now()) / 1000));
       const el = document.getElementById('timer');
-      if (el) { el.textContent = mmss(left); el.classList.toggle('low', left < 120); }
+      if (el) { el.lastElementChild.textContent = mmss(left); el.classList.toggle('low', left < 120); }
       if (left <= 0) { clearInterval(timerHandle); finishExam(true); }
     };
     tick();
@@ -366,7 +585,7 @@ function nextUnanswered(from) {
     const i = (from + k) % n;
     if (session.answers[i] === undefined) return i;
   }
-  return Math.min(from + 1, n - 1);
+  return from;
 }
 
 function answer(i) {
@@ -375,25 +594,24 @@ function answer(i) {
   const q = byId.get(session.ids[session.cur]);
   if (session.mode !== 'exam') store.recordAnswer(q.id, i, i === q.a);
   saveSession();
-  if (session.mode === 'exam') {
-    renderQuiz();
-    if (Object.keys(session.answers).length < session.ids.length) {
-      setTimeout(() => {
-        if (!session || session.mode !== 'exam') return;
-        session.cur = nextUnanswered(session.cur);
-        saveSession();
-        renderQuiz();
-        scrollTo(0, 0);
-      }, 350);
-    }
-  } else {
-    renderQuiz();
+  renderQuiz();
+  if (session.mode === 'exam' && Object.keys(session.answers).length < session.ids.length) {
+    setTimeout(() => {
+      if (!session || session.mode !== 'exam') return;
+      session.cur = nextUnanswered(session.cur);
+      saveSession();
+      renderQuiz();
+      scrollTo(0, 0);
+    }, 350);
   }
 }
 
 function finishTraining() {
   const results = session.ids.map((id, i) => ({ id, s: session.answers[i], ok: session.answers[i] === byId.get(id).a }));
-  sessionStorage.setItem('pdrtests:last', JSON.stringify({ mode: session.mode, topicId: session.topicId, results }));
+  sessionStorage.setItem('pdrtests:last', JSON.stringify({
+    mode: session.mode, topicId: session.topicId, ids: session.ids, results,
+    seconds: Math.round((Date.now() - session.startedAt) / 1000),
+  }));
   clearSession();
   location.hash = '#/result';
 }
@@ -419,55 +637,87 @@ function finishExam(timeUp) {
   location.hash = `#/exam-result/${store.get().exams.length - 1}`;
 }
 
-function renderResult() {
+// ---------- Підсумок блоку (Figma 25:614) ----------
+function renderBlockResult() {
   setTabs(null);
   let last;
   try { last = JSON.parse(sessionStorage.getItem('pdrtests:last')); } catch { last = null; }
   if (!last) return (location.hash = '#/');
   const ok = last.results.filter(r => r.ok).length;
-  const wrong = last.results.filter(r => !r.ok && r.s !== undefined);
-  view.innerHTML = `<div class="head"><a class="icon-btn" href="#/" aria-label="На головну">✕</a><h1>Результат</h1></div>
-    <div class="stack">
-      <div class="card center stack"><p class="result-big ${wrong.length ? 'bad' : 'ok'}">${ok} з ${last.results.length}</p>
-        <p class="muted">${wrong.length ? `Помилок: ${wrong.length}. Вони вже в «Моїх помилках».` : 'Без жодної помилки!'}</p></div>
-      ${wrong.length ? `<div class="card" style="padding:4px 16px">${wrong.map(r => questionRow(r)).join('')}</div>` : ''}
-      ${last.topicId ? `<button class="btn primary block" data-action="again">Наступний блок теми</button>` : ''}
-      ${mistakeIds().length ? '<button class="btn block" data-action="mistakes">Тренувати помилки</button>' : ''}
-      <a class="btn block" href="#/topics">До тем</a>
-    </div>`;
-  view.querySelector('[data-action="again"]')?.addEventListener('click', () => startTopic(last.topicId));
-  view.querySelector('[data-action="mistakes"]')?.addEventListener('click', startMistakes);
+  const wrong = last.results.filter(r => !r.ok && r.s !== undefined && r.s !== null);
+  const label = last.mode === 'mistakes' ? 'Мої помилки' : last.mode === 'favorites' ? 'Обране' : topicName(last.topicId);
+  const st = last.topicId ? topicStats(last.topicId) : null;
+  const hasNext = st && st.correct < st.total;
+  view.innerHTML = `
+    <div class="topbar"><span class="ghost"></span><div class="h-center">Підсумок блоку</div>
+      <a class="circle" href="#/" aria-label="На головну">${icon.home(20)}</a></div>
+    <div class="hero violet">
+      <span class="chip-tag lime">${esc(short(label, 36))}</span>
+      <p style="font:700 44px/1 var(--display);margin-top:8px">${ok}<span style="font-size:20px;color:#BDBDBD"> / ${last.results.length}</span></p>
+      <p class="sub" style="color:#fff;margin-top:6px">правильних відповідей у блоці</p>
+      <div class="tiles">
+        <div class="tile"><b>${wrong.length}</b><span>${plural(wrong.length, 'помилка', 'помилки', 'помилок')}</span></div>
+        <div class="tile"><b>${st ? st.percent : pct(ok, last.results.length)}%</b><span>${st ? 'засвоєння теми' : 'результат'}</span></div>
+        <div class="tile"><b>${Math.max(1, Math.round(last.seconds / 60))} хв</b><span>тривалість</span></div>
+      </div>
+    </div>
+    ${wrong.length ? `<p class="section-title">Помилки цього блоку</p><div class="stack">${wrong.map(r => `
+      <a class="card row" href="#/q/${encodeURIComponent(r.id)}?s=${r.s}"><span style="color:var(--bad)">${icon.xCircle(18)}</span>
+        <span class="grow small" style="font-weight:600">${esc(short(byId.get(r.id).q, 120))}</span></a>`).join('')}</div>`
+      : `<div class="card center" style="margin-top:16px;padding:24px"><span style="color:var(--ok)">${icon.checkCircle(36)}</span><p class="title-l" style="font-size:18px;margin-top:8px">Жодної помилки!</p></div>`}
+    <div class="bottom-bar"><div class="inner">
+      <a class="pill" href="${last.mode === 'train' ? '#/topics' : last.mode === 'favorites' ? '#/favorites' : '#/mistakes'}">${last.mode === 'train' ? 'До тем' : 'Назад'}</a>
+      <button class="pill lime" data-action="again">${icon.refresh()} ${hasNext ? 'Наступний блок' : 'Пройти заново'}</button>
+    </div></div>`;
+  view.querySelector('[data-action="again"]').onclick = () => {
+    if (last.mode === 'train') { if (hasNext) startTopic(last.topicId); else startSession('train', last.ids, { topicId: last.topicId }); }
+    else if (last.mode === 'mistakes') { if (mistakeIds().length) startMistakes(); else startSession('mistakes', last.ids); }
+    else startFavorites();
+  };
 }
 
-function questionRow(r) {
-  const q = byId.get(r.id);
-  const mark = r.ok ? '<b style="color:var(--ok)">✓</b>' : '<b style="color:var(--bad)">✕</b>';
-  return `<a class="list-item row" style="color:inherit;text-decoration:none" href="#/q/${encodeURIComponent(r.id)}?s=${r.s ?? -1}">
-    ${mark}<p class="grow small" style="font-weight:600">${esc(q.q.length > 120 ? `${q.q.slice(0, 120)}…` : q.q)}${r.s === -1 ? ' <span class="muted">(без відповіді)</span>' : ''}</p><span class="chev">›</span></a>`;
-}
-
+// ---------- Результат іспиту (Figma 27:857, 27:929) ----------
 function renderExamResult(index) {
   setTabs(null);
   const e = store.get().exams[index];
   if (!e) return (location.hash = '#/');
-  const rows = e.questions.map(r => ({ ...r, ok: r.s === byId.get(r.id)?.a })).filter(r => byId.has(r.id));
-  const bad = rows.filter(r => !r.ok);
-  view.innerHTML = `<div class="head"><a class="icon-btn" href="#/" aria-label="На головну">✕</a><h1>Пробний іспит</h1></div>
+  const bad = e.questions.filter(r => byId.has(r.id) && r.s !== byId.get(r.id).a);
+  view.innerHTML = `
+    <div class="topbar"><button class="circle" data-action="back" aria-label="Назад">${icon.back()}</button>
+      <div class="h-center">Результат іспиту</div><span class="ghost"></span></div>
     <div class="stack">
-      ${e.timeUp ? '<div class="notice"><b>Час вичерпано!</b></div>' : ''}
-      <div class="card center stack">
-        <p class="result-big ${e.passed ? 'ok' : 'bad'}">${e.passed ? 'ІСПИТ СКЛАДЕНО' : 'ІСПИТ НЕ СКЛАДЕНО'}</p>
-        <p><b>${e.correct} з ${e.total}</b> правильних · помилок: ${e.total - e.correct} (дозволено ${MAX_MISTAKES})</p>
-        <p class="muted small">Час: ${mmss(e.seconds)} · категорія ${esc(e.category)}</p>
+      ${e.timeUp ? `<div class="notice">${icon.clock()}<span>Час вичерпано!</span></div>` : ''}
+      <div class="hero ${e.passed ? 'pass' : 'fail'}">
+        <div class="row">
+          <span class="icon-sq ${e.passed ? 'lime' : 'redfill'}" style="width:46px;height:46px;border-radius:14px">${e.passed ? icon.trophy(22) : icon.x(20)}</span>
+          <span><b style="font:700 18px/1.15 var(--display);display:block">${e.passed ? 'ІСПИТ СКЛАДЕНО' : 'ІСПИТ НЕ СКЛАДЕНО'}</b>
+          <span class="sub">${fmtDate(e.at)} · кат. ${esc(e.category)}</span></span>
+        </div>
+        <div class="tiles">
+          <div class="tile"><b>${e.correct}</b><span>правильно</span></div>
+          <div class="tile"><b>${e.total - e.correct}</b><span>${plural(e.total - e.correct, 'помилка', 'помилки', 'помилок')}</span></div>
+          <div class="tile"><b>${mmss(e.seconds)}</b><span>витрачено</span></div>
+        </div>
       </div>
-      ${bad.length ? `<p class="section-title">Помилки — натисніть, щоб розібрати з AI</p><div class="card" style="padding:4px 16px">${bad.map(questionRow).join('')}</div>` : ''}
-      <p class="section-title">Усі питання білета</p>
-      <div class="card" style="padding:4px 16px">${rows.map(questionRow).join('')}</div>
-      <button class="btn primary block" data-action="exam">Новий іспит</button>
-    </div>`;
-  view.querySelector('[data-action="exam"]').onclick = startExam;
+      ${bad.length ? `<p class="section-title" style="margin-top:12px">Помилки (${bad.length})</p>${bad.map(r => {
+        const q = byId.get(r.id);
+        return `<a class="card" href="#/q/${encodeURIComponent(r.id)}?s=${r.s}">
+          <p style="font-weight:600;font-size:14px">${esc(short(q.q, 140))}</p>
+          ${r.s >= 0 ? `<p class="ans-line bad">${icon.xCircle(14)}${L[r.s]} · ${esc(short(q.o[r.s], 60))}</p>`
+            : `<p class="ans-line none">${icon.info(14)}Без відповіді</p>`}
+          <p class="ans-line ok">${icon.checkCircle(14)}${L[q.a]} · ${esc(short(q.o[q.a], 60))}</p></a>`;
+      }).join('')}`
+      : `<div class="card center" style="padding:28px"><span style="color:var(--ok)">${icon.checkCircle(44)}</span><p class="title-l" style="font-size:19px;margin-top:10px">Жодної помилки!</p></div>`}
+    </div>
+    <div class="bottom-bar"><div class="inner">
+      <a class="circle" href="#/" aria-label="На головну">${icon.home(20)}</a>
+      <button class="pill lime" data-action="again">${icon.refresh()} Пройти ще раз</button>
+    </div></div>`;
+  view.querySelector('[data-action="back"]').onclick = () => { location.hash = '#/exam'; };
+  view.querySelector('[data-action="again"]').onclick = startExam;
 }
 
+// ---------- Розбір питання (Figma 41:868) ----------
 function renderReview(id, sel) {
   setTabs(null);
   const q = byId.get(id);
@@ -475,59 +725,65 @@ function renderReview(id, sel) {
   const answered = sel !== null && sel >= 0;
   const wrong = answered && sel !== q.a;
   const opts = q.o.map((text, i) => {
-    const cls = i === q.a ? 'ok' : i === sel ? 'bad' : '';
-    return `<div class="opt ${cls}"><span class="n">${i + 1}</span><span>${esc(text)}</span></div>`;
+    let cls = sel === null ? '' : 'dim', mark = '';
+    if (i === q.a) { cls = 'ok'; mark = `<span style="color:var(--ok)">${icon.checkCircle(18)}</span>`; }
+    else if (i === sel) { cls = 'bad'; mark = `<span style="color:var(--bad)">${icon.xCircle(18)}</span>`; }
+    return `<div class="opt ${cls}"><span class="l">${L[i]}</span><span class="txt">${esc(text)}</span>${mark}</div>`;
   }).join('');
-  const t = topicById.get(q.t);
-  view.innerHTML = `<div class="head"><button class="icon-btn" data-action="back" aria-label="Назад">‹</button>
-      <div class="grow"><h3>Розбір питання</h3><p class="muted small">Тема ${esc(t.code)} · питання ${q.n}</p></div></div>
-    <div class="stack">
-      ${(q.i || []).map(n => `<img class="qimg" src="${imageUrl(n)}" alt="Ілюстрація до питання" data-zoom="${esc(n)}">`).join('')}
-      <p class="qtext">${esc(q.q)}</p>
-      <div class="opts">${opts}</div>
-      ${answered ? `<div class="verdict ${wrong ? 'bad' : 'ok'}">${wrong ? `Ваша відповідь — ${sel + 1}, правильна — ${q.a + 1}.` : 'Ви відповіли правильно.'}</div>`
-        : '<div class="verdict bad">Без відповіді. Правильна відповідь — ' + (q.a + 1) + '.</div>'}
-      ${helpBlock(q, answered ? sel : -1, wrong || !answered)}
-    </div>`;
-  view.querySelector('[data-action="back"]').onclick = () => (history.length > 1 ? history.back() : (location.hash = '#/'));
+  view.innerHTML = `
+    <div class="topbar"><button class="circle" data-action="back" aria-label="Назад">${icon.back()}</button>
+      <div class="h-center">${esc(short(topicName(q.t), 34))}<small>Питання ${q.n} · розділ ${esc(topicById.get(q.t).code)}</small></div>
+      ${starButton(q.id)}</div>
+    <span class="official">${icon.checkCircle(12)} Офіційна база МВС</span>
+    <p class="qtext">${esc(q.q)}</p>
+    ${imagesHtml(q, short(topicName(q.t), 40))}
+    <div class="opts">${opts}</div>
+    ${sel === -1 ? `<p class="ans-line none" style="margin-top:10px">${icon.info(14)}На іспиті ви не відповіли на це питання</p>` : ''}
+    <div id="ai-out">${wrong || sel === -1 ? aiButtonHtml() : ''}</div>
+    <div class="bottom-bar"><div class="inner">
+      ${clauseButton(q)}
+      <button class="circle dark" data-action="back2" aria-label="Назад">${icon.back()}</button>
+    </div></div>`;
+  view.querySelector('[data-action="back"]').onclick = () => goBack();
+  view.querySelector('[data-action="back2"]').onclick = () => goBack();
   bindZoom();
-  bindHelp(q, answered ? sel : -1);
+  bindStar(q.id);
+  bindClause(q);
+  if (wrong || sel === -1) bindAi(q, answered ? sel : -1);
 }
 
-// ---------- clause + AI help ----------
-function helpBlock(q, sel, wrong) {
-  const clause = ai.clauseInfo(q);
-  return `<div class="stack" id="help">
-    <div class="row" style="flex-wrap:wrap">
-      ${wrong && sel >= 0 ? '<button class="btn ai grow" data-action="explain">✦ Пояснити з AI</button>' : ''}
-      ${clause ? `<button class="btn grow" data-action="clause">${esc(clause.label.length > 28 ? 'Пункт ПДР' : `ПДР: ${clause.label}`)}</button>` : ''}
-    </div>
-    <div id="ai-out"></div>
-  </div>`;
-}
-
-function bindHelp(q, sel) {
+// ---------- clause sheet (Figma 25:510) ----------
+function bindClause(q) {
   view.querySelector('[data-action="clause"]')?.addEventListener('click', () => {
     const c = ai.clauseInfo(q);
-    openSheet(`<div class="stack"><h2>ПДР: ${esc(c.label)}</h2><div class="clause">${esc(c.text)}</div>
-      <p class="hint">Офіційний текст Правил дорожнього руху (постанова КМУ № 1306).</p>
-      <button class="btn block" data-close>Закрити</button></div>`);
+    openSheet(`<div class="stack" style="gap:14px">${c.items.map(it => `
+      <div class="row" style="align-items:flex-start"><span class="icon-sq violet" style="width:42px;height:42px">${icon.doc(20)}</span>
+        <span class="grow"><b style="font:700 20px/1.15 var(--display);display:block">${esc(cap(it.label))}</b>
+        <span class="small muted">${esc(sectionLine(it.section))}${it.term ? ` · «${esc(it.term)}»` : ''}</span></span></div>
+      <p class="clause-text">${esc(it.text)}</p>`).join('<hr style="border:0;border-top:1px solid var(--border);width:100%;margin:0">')}
+      <button class="pill dark block" data-close>Повернутися до питання</button></div>`);
   });
+}
+
+// ---------- AI (Figma 22:496, 25:360, 25:434) ----------
+const aiButtonHtml = () => `<button class="ai-btn" data-action="explain"><span class="wand">${icon.wand(16)}</span><span class="grow">Пояснити з AI</span><span class="circle" style="width:34px;height:34px">${icon.arrow(16)}</span></button>`;
+
+function bindAi(q, sel) {
   const btn = view.querySelector('[data-action="explain"]');
   if (!btn) return;
-  const cached = store.cachedAi(q.id, sel);
+  const cached = sel >= 0 ? store.cachedAi(q.id, sel) : null;
   if (cached) {
-    btn.remove();
     showAi(q, sel, { text: cached.text, clause: ai.clauseInfo(q), fallback: false });
     return;
   }
-  btn.onclick = () => runExplain(q, sel, btn);
+  btn.onclick = () => runExplain(q, sel);
 }
 
-async function runExplain(q, sel, btn, force = false) {
+async function runExplain(q, sel, force = false) {
   const out = document.getElementById('ai-out');
-  if (btn) btn.remove();
-  out.innerHTML = '<div class="ai-card row"><span class="spinner" style="color:var(--accent)"></span><span>Готуємо пояснення…</span></div>';
+  out.innerHTML = `<div class="ai-card"><div class="ai-head"><span class="wand">${icon.wand(16)}</span>AI-помічник</div>
+    <div class="skeleton"></div><div class="skeleton" style="width:80%"></div><div class="skeleton" style="width:55%"></div>
+    <p class="row xs muted" style="gap:6px;margin-top:10px">${icon.clock(14)} Готуємо пояснення…</p></div>`;
   const res = await ai.explainMistake(q, sel, { force });
   if (!document.body.contains(out)) return;
   showAi(q, sel, res);
@@ -539,101 +795,99 @@ function showAi(q, sel, res, chat = []) {
   if (res.fallback) {
     const reason = ai.FAILURE_TEXT[res.reason] || '';
     const retry = !['no_key', 'no_clause', 'invalid_key', 'model'].includes(res.reason);
-    out.innerHTML = `<div class="ai-card stack">
-      ${res.reason === 'no_clause' ? `<p class="small">${esc(reason)}</p>`
-        : `<p class="label">AI-помічник тимчасово недоступний</p><p class="small">${esc(reason)}</p>`}
-      ${res.clause ? `<p class="small muted">Офіційна норма ПДР:</p><div class="clause">${esc(res.clause.text)}</div>` : ''}
-      <div class="row">
-        ${retry ? '<button class="btn small ai" data-action="retry">Спробувати знову</button>' : ''}
-        ${['no_key', 'invalid_key', 'model', 'quota'].includes(res.reason) ? '<a class="btn small" href="#/settings">Налаштування</a>' : ''}
+    const toSettings = ['no_key', 'invalid_key', 'model', 'quota'].includes(res.reason);
+    const head = res.reason === 'no_clause' ? 'Пояснення без AI' : res.reason === 'no_key' ? 'AI-помічник не налаштований' : 'AI-помічник тимчасово недоступний';
+    out.innerHTML = `<div class="card" style="margin-top:10px">
+      <div class="ai-head" style="margin-bottom:6px"><span style="color:var(--star)">${icon.alert(22)}</span>${head}</div>
+      <p class="small muted">${esc(reason)}</p>
+      ${res.clause ? `<div class="clause-box"><div class="cl-title">${icon.doc(14)} ${esc(cap(res.clause.label))}</div>${esc(res.clause.items.map(i => i.text).join('\n\n'))}</div>` : ''}
+      <div class="row" style="justify-content:center;margin-top:14px;flex-wrap:wrap">
+        ${retry ? `<button class="pill dark sm" data-action="retry">${icon.refresh(16)} Спробувати знову</button>` : ''}
+        ${toSettings ? `<a class="pill gray sm" href="#/settings">${icon.key(16)} Налаштування AI</a>` : ''}
       </div></div>`;
-    out.querySelector('[data-action="retry"]')?.addEventListener('click', () => runExplain(q, sel, null, true));
+    out.querySelector('[data-action="retry"]')?.addEventListener('click', () => runExplain(q, sel, true));
     return;
   }
-  out.innerHTML = `<div class="ai-card stack">
-    <p class="label">✦ Пояснення AI</p>
+  out.innerHTML = `<div class="ai-card">
+    <div class="ai-head"><span class="wand">${icon.wand(16)}</span>AI-помічник</div>
     <p class="ai-text">${esc(res.text)}</p>
-    <div class="stack" id="chat">${chat.map(m => `<div class="chat-msg ${m.user ? 'user' : 'ai'}">${esc(m.text)}</div>`).join('')}</div>
-    <form class="row" id="ask" autocomplete="off">
-      <input class="input grow" name="q" placeholder="Запитати AI про це питання…" maxlength="500" enterkeyhint="send">
-      <button class="btn small ai" aria-label="Надіслати">➤</button>
+    <div class="chat">${chat.map(m => `<div class="bubble ${m.user ? 'user' : 'ai'}">${esc(m.text)}</div>`).join('')}</div>
+    <form class="ask" autocomplete="off">
+      <input name="q" placeholder="Запитати AI про це питання…" maxlength="500" enterkeyhint="send" aria-label="Запитання до AI">
+      <button class="circle dark" aria-label="Надіслати">${icon.send()}</button>
     </form>
-    <p class="hint">AI може помилятися — звіряйтеся з текстом пункту ПДР.</p>
+    <p class="xs muted" style="margin-top:8px">AI може помилятися — звіряйтеся з текстом пункту ПДР.</p>
   </div>`;
-  out.querySelector('#ask').onsubmit = async e => {
+  out.querySelector('.ask').onsubmit = async e => {
     e.preventDefault();
     const input = e.target.q;
     const text = input.value.trim();
     if (!text) return;
     input.value = '';
-    const turns = [...chat, { user: true, text }];
-    const box = out.querySelector('#chat');
-    box.insertAdjacentHTML('beforeend', `<div class="chat-msg user">${esc(text)}</div><div class="chat-msg ai row" id="typing"><span class="spinner"></span></div>`);
+    const box = out.querySelector('.chat');
+    box.insertAdjacentHTML('beforeend', `<div class="bubble user">${esc(text)}</div><div class="bubble ai" id="typing"><span class="spinner"></span></div>`);
     const answerRes = await ai.askAboutQuestion(q, sel, text, chat);
     const reply = answerRes.text || `Пояснення тимчасово недоступне. ${ai.FAILURE_TEXT[answerRes.reason] || ''}`;
-    showAi(q, sel, res, [...turns, { user: false, text: reply }]);
-    document.querySelector('#ask input')?.focus();
+    showAi(q, sel, res, [...chat, { user: true, text }, { user: false, text: reply }]);
+    document.querySelector('.ask input')?.focus();
   };
 }
 
+// ---------- full-screen image (Figma 25:572) ----------
 function bindZoom() {
-  view.querySelectorAll('[data-zoom]').forEach(img => {
-    img.onclick = () => openSheet(`<button class="icon-btn close" data-close aria-label="Закрити">✕</button><img src="${imageUrl(img.dataset.zoom)}" alt="">`, { viewer: true });
+  view.querySelectorAll('[data-zoom]').forEach(el => {
+    el.onclick = () => openSheet(`<button class="circle close" data-close aria-label="Закрити">${icon.close()}</button>
+      <img src="${imageUrl(el.dataset.zoom)}" alt=""><p>${esc(el.dataset.caption || '')}</p>`, 'viewer');
   });
 }
 
-// ---------- settings ----------
+// ---------- Налаштування ----------
 function renderSettings() {
-  setTabs('settings');
+  setTabs(null);
   const s = store.get();
-  view.innerHTML = `<div class="head"><h1>Налаштування</h1></div>
-    <div class="stack">
-      <div class="card stack">
-        <h3>Категорія посвідчення</h3>
-        <div class="chips">${CATEGORIES.map(c => `<button class="chip ${c === s.category ? 'on' : ''}" data-cat="${c}">${c}</button>`).join('')}</div>
-        <p class="hint">Від категорії залежать теми, «Мої помилки» і білет пробного іспиту.</p>
+  view.innerHTML = `
+    <div class="topbar"><button class="circle" data-action="back" aria-label="Назад">${icon.back()}</button>
+      <div class="h-center">Налаштування</div><span class="ghost"></span></div>
+
+    <p class="group-label">Категорія посвідчення</p>
+    <div class="card"><div class="seg" style="margin-top:0">${CATEGORIES.map(c => `<button class="${c === s.category ? 'on' : ''}" data-cat="${c}">${c}</button>`).join('')}</div>
+      <p class="hint">Від категорії залежать теми, «Мої помилки» і білет пробного іспиту.</p></div>
+
+    <p class="group-label">Авторизація AI</p>
+    <div class="card">
+      <div class="row"><span class="wand">${icon.wand(16)}</span><span class="grow"><b>AI-помічник</b>
+        <span class="small muted" style="display:block">${s.ai.key ? `Ключ ${ai.provider(s.ai.key) === 'openai' ? 'OpenAI' : 'Gemini'} збережено` : 'Ключ не додано'}</span></span></div>
+      <div class="field"><label for="key">API-ключ Gemini або OpenAI</label>
+        <input class="input" id="key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="AIza… або sk-…" value="${esc(s.ai.key)}"></div>
+      <div class="field"><label for="model">Модель AI</label>
+        <select class="input" id="model">${ai.MODELS.map(([id, name]) => `<option value="${id}" ${id === s.ai.model ? 'selected' : ''}>${esc(name)}</option>`).join('')}</select></div>
+      <p class="hint">Безкоштовний ключ Gemini: aistudio.google.com/apikey. Ключ зберігається лише в цьому браузері й надсилається тільки до Google або OpenAI разом із запитом.</p>
+      <div class="row" style="margin-top:12px">
+        <button class="pill lime grow" data-action="save-key">Зберегти</button>
+        <button class="pill gray grow" data-action="test-key">Перевірити</button>
       </div>
+      ${s.ai.key ? '<button class="pill block" style="margin-top:8px;color:var(--bad)" data-action="clear-key">Очистити ключ</button>' : ''}
+      <p id="key-status" class="small" style="margin-top:8px"></p>
+    </div>
 
-      <div class="card stack">
-        <h3>Авторизація AI</h3>
-        <div class="field"><label for="key">API-ключ Gemini або OpenAI</label>
-          <input class="input" id="key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="AIza… або sk-…" value="${esc(s.ai.key)}"></div>
-        <div class="field"><label for="model">Модель AI</label>
-          <select class="input" id="model">${ai.MODELS.map(([id, name]) => `<option value="${id}" ${id === s.ai.model ? 'selected' : ''}>${esc(name)}</option>`).join('')}</select></div>
-        <p class="hint">Безкоштовний ключ Gemini: aistudio.google.com/apikey. Ключ зберігається лише в цьому браузері й надсилається тільки до Google або OpenAI разом із запитом.</p>
-        <div class="row">
-          <button class="btn primary grow" data-action="save-key">Зберегти</button>
-          <button class="btn grow" data-action="test-key">Перевірити</button>
-        </div>
-        ${s.ai.key ? '<button class="btn danger block" data-action="clear-key">Очистити ключ</button>' : ''}
-        <p id="key-status" class="small"></p>
-      </div>
+    <p class="group-label">Оформлення</p>
+    <div class="card"><div class="seg" style="margin-top:0">${[['auto', 'Як у системі'], ['light', 'Світла'], ['dark', 'Темна']].map(([id, n]) => `<button class="${id === s.theme ? 'on' : ''}" data-theme="${id}">${n}</button>`).join('')}</div></div>
 
-      <div class="card stack">
-        <h3>Тема оформлення</h3>
-        <div class="chips">${[['auto', 'Як у системі'], ['light', 'Світла'], ['dark', 'Темна']].map(([id, n]) => `<button class="chip ${id === s.theme ? 'on' : ''}" data-theme="${id}">${n}</button>`).join('')}</div>
-      </div>
+    <p class="group-label">Дані</p>
+    <div class="card menu">
+      <button class="menu-row" data-action="cache-images"><span class="icon-sq gray">${icon.image()}</span>
+        <span class="grow"><b>Завантажити всі зображення</b><span id="cache-status">~28 МБ, щоб працювати без інтернету</span></span></button>
+      <button class="menu-row" data-action="export"><span class="icon-sq gray">${icon.upload()}</span>
+        <span class="grow"><b>Експорт прогресу</b><span>Файл JSON — для перенесення чи резервної копії</span></span></button>
+      <label class="menu-row" style="cursor:pointer"><span class="icon-sq gray">${icon.download()}</span>
+        <span class="grow"><b>Імпорт прогресу</b><span>Відновити з файлу JSON</span></span>
+        <input type="file" accept="application/json,.json" hidden id="import"></label>
+      <button class="menu-row danger" data-action="reset"><span class="icon-sq red">${icon.refresh()}</span>
+        <span class="grow"><b>Скинути статистику</b></span><span class="chev">${icon.next(18)}</span></button>
+    </div>
+    <p class="xs muted center" style="margin-top:18px">Офіційна база ГСЦ МВС: 2332 питання, 65 тем · текст ПДР (постанова КМУ № 1306)<br>Вебверсія командного проєкту PDRTests</p>`;
 
-      <div class="card stack">
-        <h3>Робота без інтернету</h3>
-        <p class="small muted">Питання й тексти ПДР уже працюють офлайн. Зображення до питань зберігаються, коли ви їх переглядаєте; можна завантажити всі одразу (~28 МБ).</p>
-        <button class="btn block" data-action="cache-images">Завантажити всі зображення</button>
-        <p id="cache-status" class="small"></p>
-      </div>
-
-      <div class="card stack">
-        <h3>Прогрес</h3>
-        <p class="small muted">Прогрес зберігається лише на цьому пристрої. Збережіть копію, щоб перенести його або не втратити.</p>
-        <div class="row">
-          <button class="btn grow" data-action="export">Експорт</button>
-          <label class="btn grow" style="cursor:pointer">Імпорт<input type="file" accept="application/json,.json" hidden id="import"></label>
-        </div>
-        <button class="btn danger block" data-action="reset">Скинути статистику</button>
-      </div>
-
-      <p class="hint center">База: офіційні питання ГСЦ МВС (2332 питання, 65 тем) і текст ПДР (постанова КМУ № 1306).<br>Вебверсія командного проєкту PDRTests.</p>
-    </div>`;
-
+  view.querySelector('[data-action="back"]').onclick = () => goBack();
   view.querySelectorAll('[data-cat]').forEach(b => b.onclick = () => {
     store.update(st => { st.category = b.dataset.cat; });
     if (session?.mode === 'exam') clearSession();
@@ -654,14 +908,11 @@ function renderSettings() {
     store.update(st => { st.ai = { key, model }; });
     return key;
   };
-  view.querySelector('[data-action="save-key"]').onclick = () => {
-    saveKey();
-    toast('Збережено');
-    renderSettings();
-  };
+  view.querySelector('[data-action="save-key"]').onclick = () => { saveKey(); toast('Збережено'); renderSettings(); };
   view.querySelector('[data-action="test-key"]').onclick = async () => {
     if (!saveKey()) { status.textContent = 'Спершу введіть ключ.'; return; }
     status.innerHTML = '<span class="spinner"></span> Перевіряємо…';
+    status.style.color = '';
     const r = await ai.testKey();
     status.textContent = r.ok ? '✓ Ключ працює, AI-пояснення увімкнено.' : `✕ ${ai.FAILURE_TEXT[r.reason] || 'Не вдалося перевірити ключ.'}`;
     status.style.color = r.ok ? 'var(--ok)' : 'var(--bad)';
@@ -683,9 +934,11 @@ function renderSettings() {
       toast('Не вдалося прочитати файл прогресу');
     }
   };
-  view.querySelector('[data-action="reset"]').onclick = () => confirmSheet(
-    'Скинути всю статистику, помилки й історію іспитів на цьому пристрої?', 'Скинути статистику',
-    () => { store.resetStats(); clearSession(); toast('Статистику скинуто'); }, { danger: true });
+  view.querySelector('[data-action="reset"]').onclick = () => confirmDialog({
+    title: 'Скинути статистику?',
+    text: 'Відсотки за темами, «Мої помилки» та історія пробних іспитів обнуляться. «Обране» й пояснення AI збережуться.',
+    ok: 'Скинути', danger: true, iconHtml: icon.refresh(24),
+  }, () => { store.resetStats(); clearSession(); toast('Статистику скинуто'); });
 }
 
 async function exportProgress() {
@@ -734,7 +987,7 @@ async function start() {
   try {
     await loadBase();
   } catch {
-    view.innerHTML = '<div class="empty">Не вдалося завантажити базу питань. Перевірте інтернет і оновіть сторінку.</div>';
+    view.innerHTML = '<div class="empty-state"><h2>Немає зв\'язку</h2><p class="muted">Не вдалося завантажити базу питань. Перевірте інтернет і оновіть сторінку.</p></div>';
     return;
   }
   loadSession();

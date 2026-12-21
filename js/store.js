@@ -8,7 +8,8 @@ const defaults = () => ({
   ai: { key: '', model: 'gemini-3.5-flash-lite' },
   // progress[questionId] = { ok: bool (last answer), n: attempts, t: last answered (ms), s: last selected option index }
   progress: {},
-  exams: [],          // { at, category, correct, total, passed, seconds, mistakes: [{id, s}] }
+  exams: [],          // { at, category, correct, total, passed, seconds, timeUp, questions: [{id, s}] }
+  favorites: {},      // questionId -> starred at (ms); kept when statistics are reset (S3-07.2)
   aiCache: {},        // "questionId|selected" -> { text, clause, at }
 });
 
@@ -66,6 +67,19 @@ export function cachedAi(id, selected) {
   return state.aiCache[`${id}|${selected}`] || null;
 }
 
+export function isFavorite(id) {
+  return !!state.favorites[id];
+}
+
+export function toggleFavorite(id) {
+  let on = false;
+  update(s => {
+    if (s.favorites[id]) delete s.favorites[id];
+    else { s.favorites[id] = Date.now(); on = true; }
+  });
+  return on;
+}
+
 export function resetStats() {
   update(s => {
     s.progress = {};
@@ -86,6 +100,7 @@ export function importJson(text) {
   update(s => {
     s.progress = data.progress || {};
     s.exams = Array.isArray(data.exams) ? data.exams : [];
+    if (data.favorites && typeof data.favorites === 'object') s.favorites = data.favorites;
     if (['A', 'B', 'C', 'D'].includes(data.category)) s.category = data.category;
   });
 }
