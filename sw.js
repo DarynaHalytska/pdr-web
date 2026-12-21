@@ -1,6 +1,6 @@
 // Offline support: the app shell and the question base are precached; question images are cached on first view
 // (or all at once from Settings). Bump SHELL_VERSION when shell files change.
-const SHELL_VERSION = 'shell-v3';
+const SHELL_VERSION = 'shell-v4';
 const IMAGES = 'pdrtests-images';
 const SHELL = [
   './',
@@ -42,7 +42,21 @@ self.addEventListener('activate', event => {
 
 self.addEventListener('fetch', event => {
   const url = new URL(event.request.url);
-  if (event.request.method !== 'GET' || url.origin !== location.origin) return;
+  if (event.request.method !== 'GET') return;
+
+  // Road sign pictures from Wikimedia Commons: cache first, so the rules work offline once a picture was seen.
+  if (url.hostname === 'upload.wikimedia.org') {
+    event.respondWith((async () => {
+      const cache = await caches.open(IMAGES);
+      const hit = await cache.match(event.request, { ignoreVary: true });
+      if (hit) return hit;
+      const res = await fetch(event.request);
+      if (res.ok) cache.put(event.request, res.clone());
+      return res;
+    })());
+    return;
+  }
+  if (url.origin !== location.origin) return;
 
   // Images: cache first, stored on first use.
   if (url.pathname.includes('/img/q/')) {

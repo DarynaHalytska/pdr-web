@@ -106,7 +106,7 @@ export function clauseInfo(q) {
     number: rules.map(r => r.n).join(', '),
     label: rules.map(r => label(r.n)).join(', '),
     short: label(rules[0].n).replace(/ \(«.*»\)$/, '') + (rules.length > 1 ? ` +${rules.length - 1}` : ''),
-    items: rules.map(r => ({ label: label(r.n), section: r.s, term: r.term, text: r.x })),
+    items: rules.map(r => ({ label: label(r.n), section: r.s, term: r.term, text: r.x, img: r.img })),
     text: rules.map(r => `${label(r.n).replace(/^п/, 'П')}${r.term ? ` (${r.term})` : ''}:\n${r.x}`).join('\n\n'),
   };
 }

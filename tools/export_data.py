@@ -64,6 +64,23 @@ def make_unique(base, seen, sep_fmt):
     return cand
 
 
+def sign_images(number):
+    """Public-domain pictures of Ukrainian road signs on Wikimedia Commons («UA road sign 1.8.svg»).
+
+    Returns hashed upload paths («a/ab/UA_road_sign_1.8.svg») for every sign number in a clause like
+    «Знак 1.3.1, 1.3.2»; the app builds thumbnail URLs from them and hides any picture Commons does not have.
+    """
+    if not (number.startswith("Знак ") or number.startswith("Перелік знаків ")):
+        return []
+    plain = re.sub(r"\s*\[\d+\]$", "", number)
+    paths = []
+    for num in re.findall(r"\d+(?:\.\d+)+", plain)[:3]:
+        name = f"UA_road_sign_{num}.svg"
+        h = hashlib.md5(name.encode("utf-8")).hexdigest()
+        paths.append(f"{h[0]}/{h[:2]}/{name}")
+    return paths
+
+
 def nice_title(raw):
     t = re.sub(r"\s+", " ", raw.replace("ЩОДОКАТЕГОРІЙD1", "ЩОДО КАТЕГОРІЙ D1")).strip()
     t = t[0] + t[1:].lower()
@@ -104,7 +121,10 @@ def main(src_repo: Path, out_root: Path):
                 base = format_base(raw, overview, detailed, markings)
             number = make_unique(base, seen_nums, lambda b, c: f"{b} [{c}]")
             text = (clause.get("text") or "").strip() or number
-            clauses.append({"n": number, "s": (section.get("title") or f"Розділ {num}").strip(), "x": text, "sec": len(sections_out) - 1})
+            entry = {"n": number, "s": (section.get("title") or f"Розділ {num}").strip(), "x": text, "sec": len(sections_out) - 1}
+            if sign_images(number):
+                entry["img"] = sign_images(number)
+            clauses.append(entry)
             by_key[gkey.lower()] = idx
 
     link_by_key = {l["sourceKey"].strip().lower(): l for l in links if l.get("sourceKey")}
@@ -200,6 +220,8 @@ def main(src_repo: Path, out_root: Path):
     pdr = {"sections": [{"t": title, "c": []} for title in sections_out]}
     for i, c in enumerate(clauses):
         item = {"n": c["n"], "x": c["x"]}
+        if "img" in c:
+            item["img"] = c["img"]
         if i in linked_questions:
             item["q"] = linked_questions[i]
         pdr["sections"][c["sec"]]["c"].append(item)

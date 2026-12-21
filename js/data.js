@@ -105,3 +105,12 @@ export function clauseRefs(q) {
 export function imageUrl(name) {
   return `img/q/${name}`;
 }
+
+/**
+ * Public-domain road sign pictures from Wikimedia Commons (Article 10 of the Law of Ukraine on Copyright: official
+ * symbols are not protected). `path` is «a/ab/UA_road_sign_1.8.svg», computed by tools/export_data.py.
+ */
+export function signImageUrl(path, width = 250) {
+  const name = path.split('/').pop();
+  return `https://upload.wikimedia.org/wikipedia/commons/thumb/${path}/${width}px-${name}.png`;
+}

@@ -2,7 +2,7 @@ import * as store from './store.js';
 import * as ai from './ai.js';
 import { icon } from './icons.js';
 import {
-  loadBase, loadPdr, base, byId, topicById, categoryTopics, buildTicket, shuffle, imageUrl,
+  loadBase, loadPdr, base, byId, topicById, categoryTopics, buildTicket, shuffle, imageUrl, signImageUrl,
   CATEGORIES, EXAM_QUESTIONS, EXAM_SECONDS, MAX_MISTAKES, BLOCK_SIZE,
 } from './data.js';
 
@@ -32,6 +32,10 @@ const fmtDate = ms => {
 const short = (t, n = 110) => (t.length > n ? `${t.slice(0, n).trimEnd()}…` : t);
 const cap = t => t.charAt(0).toUpperCase() + t.slice(1);
 const topicName = id => topicById.get(id)?.title ?? '';
+/** Sign pictures for a clause; any picture Commons does not have simply disappears. */
+const signsHtml = (paths, big = false) => (paths?.length
+  ? `<div class="signs ${big ? 'big' : ''}">${paths.map(p => `<img src="${signImageUrl(p)}" alt="Знак ${esc(p.split('_').pop().replace(/\.svg$/, ''))}" loading="lazy" crossorigin="anonymous" referrerpolicy="no-referrer" onerror="this.remove()">`).join('')}</div>`
+  : '');
 const sectionLine = s => {
   const m = /^(\d+)\.\s*(.*)$/.exec(s || '');
   return m ? `Розділ ${m[1]} · ${m[2]}` : (s || '');
@@ -808,6 +812,7 @@ function bindClause(q) {
       <div class="row" style="align-items:flex-start"><span class="icon-sq violet" style="width:42px;height:42px">${icon.doc(20)}</span>
         <span class="grow"><b style="font:700 20px/1.15 var(--display);display:block">${esc(cap(it.label))}</b>
         <span class="small muted">${esc(sectionLine(it.section))}${it.term ? ` · «${esc(it.term)}»` : ''}</span></span></div>
+      ${signsHtml(it.img, true)}
       <p class="clause-text">${esc(it.text)}</p>`).join('<hr style="border:0;border-top:1px solid var(--border);width:100%;margin:0">')}
       <button class="pill dark block" data-close>Повернутися до питання</button></div>`);
   });
@@ -946,6 +951,7 @@ function clauseCard(c, pdr, words = []) {
   const qs = (c.q || []).filter(id => byId.has(id)).length;
   return `<button class="card" data-clause="${c.si}:${c.ci}">
     <div class="cl-head"><span class="cl-chip">${esc(clauseLabel(c.n))}</span><span class="sec">${esc(sectionShort(pdr.sections[c.si].t))}</span></div>
+    ${signsHtml(c.img)}
     <p class="cl-text">${highlight(short(clauseBody(c.n, c.x), 420), words)}</p>
     ${qs ? `<span class="cl-qs">${icon.checkCircle(14)} ${questionsCount(qs)} з тестів</span>` : ''}
   </button>`;
@@ -967,6 +973,7 @@ function openClauseSheet(pdr, si, ci) {
     <div class="row" style="align-items:flex-start"><span class="icon-sq violet" style="width:42px;height:42px">${icon.doc(20)}</span>
       <span class="grow"><b style="font:700 20px/1.15 var(--display);display:block">${esc(title.replace(/^п\. /, 'Пункт '))}</b>
       <span class="small muted">${esc(sectionShort(pdr.sections[si].t))}</span></span></div>
+    ${signsHtml(c.img, true)}
     <p class="clause-text">${esc(clauseBody(c.n, c.x))}</p>
     ${ids.length ? `<div class="card" style="background:var(--muted-surface);box-shadow:none">
         <b style="font-size:14px">Питання з тестів до цього пункту: ${ids.length}</b>
@@ -1005,7 +1012,8 @@ function renderSearch(query) {
           return `<a class="card row" href="#/pdr/${i}"><span class="sec-num">${m ? m[1] : icon.doc(18)}</span>
             <span class="grow"><b style="font-size:14px;display:block">${esc(m ? m[2] : sec.t)}</b><span class="small muted">${pointsWord(sec.c.length)}</span></span>
             <span class="chev">${icon.next(18)}</span></a>`;
-        }).join('')}</div>`;
+        }).join('')}</div>
+        <p class="xs muted center" style="margin-top:16px">Зображення знаків — Wikimedia Commons, суспільне надбання (ст. 10 Закону України «Про авторське право і суміжні права»).</p>`;
         return;
       }
       const isNum = /\d/.test(q);

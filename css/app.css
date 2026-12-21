@@ -317,6 +317,12 @@ body.no-tabs .tabs, body.no-tabs .tabs-fade { display: none; }
 .tabs a.active { flex: 1.7; flex-direction: row; gap: 8px; color: #141414; font-size: 14px; font-weight: 700; }
 @media (prefers-reduced-motion: reduce) { .tab-ind { transition: none; } }
 
+/* sign pictures (Wikimedia Commons) */
+.signs { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 2px 0 10px; }
+.signs:not(:has(img)) { display: none; }
+.signs img { height: 60px; width: auto; max-width: 140px; object-fit: contain; }
+.signs.big img { height: 96px; max-width: 200px; }
+
 /* ---------- Пошук у ПДР (Figma 26:652, 26:699) ---------- */
 .search-box { display: flex; align-items: center; gap: 10px; height: 54px; padding: 0 16px; border-radius: 18px; background: var(--surface); border: 2px solid var(--ink); }
 .search-box input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font-size: 16px; font-weight: 600; height: 100%; }
