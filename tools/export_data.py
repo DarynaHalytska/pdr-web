@@ -74,7 +74,8 @@ def sign_images(number):
         return []
     plain = re.sub(r"\s*\[\d+\]$", "", number)
     paths = []
-    for num in re.findall(r"\d+(?:\.\d+)+", plain)[:3]:
+    # Sign numbers start with the group 1–7; «Знак 34.42» is a section note, not a sign.
+    for num in [n for n in re.findall(r"\d+(?:\.\d+)+", plain) if n.split(".")[0] in "1234567"][:3]:
         name = f"UA_road_sign_{num}.svg"
         h = hashlib.md5(name.encode("utf-8")).hexdigest()
         paths.append(f"{h[0]}/{h[:2]}/{name}")

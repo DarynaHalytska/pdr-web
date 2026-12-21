@@ -34,7 +34,7 @@ const cap = t => t.charAt(0).toUpperCase() + t.slice(1);
 const topicName = id => topicById.get(id)?.title ?? '';
 /** Sign pictures for a clause; any picture Commons does not have simply disappears. */
 const signsHtml = (paths, big = false) => (paths?.length
-  ? `<div class="signs ${big ? 'big' : ''}">${paths.map(p => `<img src="${signImageUrl(p)}" alt="Знак ${esc(p.split('_').pop().replace(/\.svg$/, ''))}" loading="lazy" crossorigin="anonymous" referrerpolicy="no-referrer" onerror="this.remove()">`).join('')}</div>`
+  ? `<div class="signs ${big ? 'big' : ''}">${paths.map(p => `<img src="${signImageUrl(p)}" alt="Знак ${esc(p.split('_').pop().replace(/\.svg$/, ''))}" loading="lazy" crossorigin="anonymous" referrerpolicy="no-referrer" onerror="if (this.dataset.retry) this.remove(); else { this.dataset.retry = 1; setTimeout(() => { this.src += '?retry'; }, 2500); }">`).join('')}</div>`
   : '');
 const sectionLine = s => {
   const m = /^(\d+)\.\s*(.*)$/.exec(s || '');
