@@ -198,12 +198,20 @@ function startSession(mode, ids, extra = {}) {
   location.hash = '#/quiz';
 }
 
-function startTopic(topicId, { repeat = false } = {}) {
-  const p = store.get().progress;
+/** Training on a topic goes through all of its questions in order; an unfinished pass is resumed. */
+function startTopic(topicId, { restart = false } = {}) {
+  if (!restart && session?.mode === 'train' && session.topicId === topicId && !session.subset) {
+    location.hash = '#/quiz';
+    return;
+  }
   const qs = base.byTopic.get(topicId) || [];
-  let ids = qs.filter(q => !p[q.id]?.ok).map(q => q.id).slice(0, BLOCK_SIZE);
-  if (repeat || ids.length === 0) ids = shuffle(qs.map(q => q.id)).slice(0, BLOCK_SIZE);
-  startSession('train', ids, { topicId });
+  startSession('train', qs.map(q => q.id), { topicId });
+}
+
+/** Progress of an unfinished whole-topic pass, for «Продовжити». */
+function topicSession(topicId) {
+  if (session?.mode !== 'train' || session.topicId !== topicId || session.subset) return null;
+  return { done: Object.keys(session.answers).length, total: session.ids.length };
 }
 
 function startMistakes() {
@@ -280,7 +288,7 @@ function renderHome() {
         <p class="title-l">${esc(next.t.title)}</p>
         ${isNew ? `<p class="sub">Розділ ${esc(next.t.code)} · ${questionsCount(next.st.total)}</p><div style="height:14px"></div>`
           : `<div class="progress"><div class="track"><i style="width:${next.st.percent}%"></i></div><span>${next.st.percent}%</span></div>`}
-        <button class="pill lime block" data-action="next-topic">Тренувати ${BLOCK_SIZE} питань</button>
+        <button class="pill lime block" data-action="next-topic">${topicSession(next.t.id) ? 'Продовжити тему' : 'Тренувати тему'}</button>
       </div>
       <div class="grid2">
         <a class="card stat-card" href="#/favorites">
@@ -327,7 +335,7 @@ function renderTopics(filter) {
         <button class="card topic-row" data-topic="${t.id}">
           <span class="pct-badge ${pctClass(st)}">${st.percent}%</span>
           <span class="grow"><span class="t" style="display:block">${esc(t.title)}</span>
-          <span class="s" style="display:block">Розділ ${esc(t.code)} · ${questionsCount(st.total)}${st.answered === 0 ? ' · Не розпочато' : ''}</span></span>
+          <span class="s" style="display:block">Розділ ${esc(t.code)} · ${questionsCount(st.total)}${topicSession(t.id) ? ` · <b style="color:var(--accent)">продовжити ${topicSession(t.id).done}/${topicSession(t.id).total}</b>` : st.answered === 0 ? ' · Не розпочато' : ''}</span></span>
           <span class="circle dark sm">${icon.next(18)}</span>
         </button>`).join('') : `<div class="card center muted" style="padding:28px">${filter === 'weak' ? 'Слабких тем немає — так тримати!' : 'Усі теми вже розпочато.'}</div>`}
     </div>`;
@@ -335,12 +343,7 @@ function renderTopics(filter) {
     b.onclick = () => {
       const id = Number(b.dataset.topic);
       const st = topicStats(id);
-      if (st.correct === st.total) {
-        confirmDialog({ title: 'Тему опрацьовано', text: 'Усі питання теми вже мають правильну відповідь. Повторити 10 випадкових?', ok: 'Повторити', iconHtml: icon.refresh(24) },
-          () => startTopic(id, { repeat: true }));
-      } else {
-        startTopic(id);
-      }
+      startTopic(id);
     };
   });
 }
@@ -590,7 +593,11 @@ function renderQuiz() {
         () => { clearSession(); location.hash = '#/exam'; });
     } else {
       const back = session.mode === 'mistakes' ? '#/mistakes' : session.mode === 'favorites' ? '#/favorites' : session.mode === 'pdr' ? null : '#/topics';
-      clearSession();
+      if (session.mode === 'train' && !session.subset && Object.keys(session.answers).length) {
+        toast('Прогрес збережено — продовжите з того ж питання');
+      } else {
+        clearSession();
+      }
       if (back) location.hash = back; else goBack('#/search');
     }
   };
@@ -660,7 +667,7 @@ function answer(i) {
 function finishTraining() {
   const results = session.ids.map((id, i) => ({ id, s: session.answers[i], ok: session.answers[i] === byId.get(id).a }));
   sessionStorage.setItem('pdrtests:last', JSON.stringify({
-    mode: session.mode, topicId: session.topicId, title: session.title, ids: session.ids, results,
+    mode: session.mode, topicId: session.topicId, subset: !!session.subset, title: session.title, ids: session.ids, results,
     seconds: Math.round((Date.now() - session.startedAt) / 1000),
   }));
   clearSession();
@@ -698,30 +705,33 @@ function renderBlockResult() {
   const wrong = last.results.filter(r => !r.ok && r.s !== undefined && r.s !== null);
   const label = last.mode === 'mistakes' ? 'Мої помилки' : last.mode === 'favorites' ? 'Обране' : last.mode === 'pdr' ? last.title : topicName(last.topicId);
   const st = last.topicId ? topicStats(last.topicId) : null;
-  const hasNext = st && st.correct < st.total;
+  const wholeTopic = last.mode === 'train' && !last.subset;
   view.innerHTML = `
-    <div class="topbar"><span class="ghost"></span><div class="h-center">Підсумок блоку</div>
+    <div class="topbar"><span class="ghost"></span><div class="h-center">${wholeTopic ? 'Підсумок теми' : 'Підсумок блоку'}</div>
       <a class="circle" href="#/" aria-label="На головну">${icon.home(20)}</a></div>
     <div class="hero violet">
       <span class="chip-tag lime">${esc(short(label, 36))}</span>
       <p style="font:700 44px/1 var(--display);margin-top:8px">${ok}<span style="font-size:20px;color:#BDBDBD"> / ${last.results.length}</span></p>
-      <p class="sub" style="color:#fff;margin-top:6px">правильних відповідей у блоці</p>
+      <p class="sub" style="color:#fff;margin-top:6px">правильних відповідей ${wholeTopic ? 'у темі' : 'у блоці'}</p>
       <div class="tiles">
         <div class="tile"><b>${wrong.length}</b><span>${plural(wrong.length, 'помилка', 'помилки', 'помилок')}</span></div>
         <div class="tile"><b>${st ? st.percent : pct(ok, last.results.length)}%</b><span>${st ? 'засвоєння теми' : 'результат'}</span></div>
         <div class="tile"><b>${Math.max(1, Math.round(last.seconds / 60))} хв</b><span>тривалість</span></div>
       </div>
     </div>
-    ${wrong.length ? `<p class="section-title">Помилки цього блоку</p><div class="stack">${wrong.map(r => `
+    ${wrong.length ? `<p class="section-title">Помилки (${wrong.length})</p><div class="stack">${wrong.map(r => `
       <a class="card row" href="#/q/${encodeURIComponent(r.id)}?s=${r.s}"><span style="color:var(--bad)">${icon.xCircle(18)}</span>
         <span class="grow small" style="font-weight:600">${esc(short(byId.get(r.id).q, 120))}</span></a>`).join('')}</div>`
       : `<div class="card center" style="margin-top:16px;padding:24px"><span style="color:var(--ok)">${icon.checkCircle(36)}</span><p class="title-l" style="font-size:18px;margin-top:8px">Жодної помилки!</p></div>`}
     <div class="bottom-bar"><div class="inner">
       <a class="pill" href="${{ train: '#/topics', favorites: '#/favorites', mistakes: '#/mistakes', pdr: '#/search' }[last.mode]}">${last.mode === 'train' ? 'До тем' : last.mode === 'pdr' ? 'До ПДР' : 'Назад'}</a>
-      <button class="pill lime" data-action="again">${icon.refresh()} ${hasNext ? 'Наступний блок' : 'Пройти заново'}</button>
+      <button class="pill lime" data-action="again">${icon.refresh()} ${last.mode === 'train' && wrong.length ? `Повторити помилки (${wrong.length})` : 'Пройти заново'}</button>
     </div></div>`;
   view.querySelector('[data-action="again"]').onclick = () => {
-    if (last.mode === 'train') { if (hasNext) startTopic(last.topicId); else startSession('train', last.ids, { topicId: last.topicId }); }
+    if (last.mode === 'train') {
+      if (wrong.length) startSession('train', wrong.map(r => r.id), { topicId: last.topicId, subset: true });
+      else startTopic(last.topicId, { restart: true });
+    }
     else if (last.mode === 'mistakes') { if (mistakeIds().length) startMistakes(); else startSession('mistakes', last.ids); }
     else if (last.mode === 'pdr') startSession('pdr', shuffle(last.ids), { title: last.title });
     else startFavorites();
