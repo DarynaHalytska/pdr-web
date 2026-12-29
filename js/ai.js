@@ -33,6 +33,11 @@ export function hasKey() {
   return !!store.get().ai.key.trim();
 }
 
+/** Definitions carry synthetic numbers («1.94.трамвайна колія»); officially they are all clause 1.10. */
+const citedNumber = r => (/^1\.\d+\.\p{L}/u.test(r.n) ? '1.10' : r.n);
+const citedNumbers = rules => [...new Set(rules.map(citedNumber))].join(', ');
+const citesRule = (text, rules) => rules.some(r => text.toLowerCase().includes(citedNumber(r).toLowerCase()));
+
 function truncate(text) {
   const t = (text || '').trim();
   return t.length <= MAX_CLAUSE_TEXT ? t : `${t.slice(0, MAX_CLAUSE_TEXT)}…`;
@@ -47,20 +52,47 @@ function rulesOf(q) {
   }).slice(0, MAX_RULES);
 }
 
-function systemInstruction(rules, isChat) {
-  const allowed = rules.map(r => r.n).join(', ');
+// Bump when the explanation prompt changes: explanations cached from older prompts are then asked for again.
+const PROMPT_VERSION = 2;
+
+const STYLE = 'Пиши як терплячий інструктор автошколи до учня-початківця: просто, на «ви», короткими реченнями, без канцеляриту. ' +
+  'Складний термін одразу поясни звичайними словами.';
+
+function explainRules(answered, hasImage) {
+  const image = hasImage
+    ? ' Прив\'яжи пояснення до зображення: які знаки, розмітка, сигнали чи положення машин тут вирішальні. ' +
+      'Описуй лише те, що чітко видно; якщо деталь нерозбірлива, не вигадуй її.'
+    : '';
+  const first = answered
+    ? '**Де помилка.** Назви конкретну деталь обраного варіанта (умову, число, слово чи учасника руху), яка суперечить нормі, ' +
+      'і поясни, з чим її легко сплутати або в якій ситуації цей варіант був би доречний, якщо це випливає з норм.\n'
+    : '';
+  return `${STYLE}${image}\n` +
+    `Побудуй відповідь ${answered ? 'з трьох коротких абзаців' : 'з двох коротких абзаців'}, кожен починай із заголовка жирним:\n` +
+    first +
+    `**${answered ? 'Чому правильно інакше' : 'Чому саме ця відповідь'}.** ` +
+    'Проведи міркування крок за кроком: що відбувається в умові → що вимагає норма (своїми словами, ' +
+    'з посиланням «пункт N») → який висновок для цієї ситуації. Якщо логіка правила очевидна (безпека, видимість, гальмівний шлях), поясни і її.\n' +
+    '**Як запам\'ятати.** Одне речення: просте правило або ознака, за якою таке питання легко впізнати на іспиті.\n' +
+    'Заборонено: пояснювати по колу («правильно, бо так сказано в правилах», «неправильно, бо не відповідає ПДР»), просто переписувати ' +
+    'варіанти чи текст пункту, починати зі вступу або похвали. Кожне твердження має відповідати на питання «чому?».\n' +
+    'Правильну відповідь визначено офіційно: не став її під сумнів. Якщо надані норми не пояснюють якоїсь частини, чесно скажи про це. ' +
+    'Варіанти називай літерами (А, Б, В…) і нагадуй їхню суть кількома словами. ' +
+    'Обсяг: 80–150 слів. Крім жирних заголовків, іншого форматування не використовуй.';
+}
+
+function systemInstruction(rules, { chat = false, answered = true, hasImage = false } = {}) {
+  const allowed = citedNumbers(rules);
   const grounding = rules.length === 0
     ? NO_CLAUSE_NOTICE
     : 'Спирайся лише на надані офіційні норми ПДР і зображення питання (якщо воно додане); не вигадуй правил. ' +
       `Дозволені номери пунктів ПДР для посилань: ${allowed}. Не згадуй інших номерів пунктів.`;
-  return isChat
-    ? 'Ти AI-помічник для підготовки до теоретичного іспиту з ПДР України. Відповідай українською на запитання ' +
-      `користувача про тестове питання. ${grounding} Відповідай чітко й по суті (2–5 речень).`
-    : 'Ти AI-помічник для підготовки до теоретичного іспиту з ПДР України. Відповідай українською. ' +
-      `${grounding} Поясни, чому правильна відповідь правильна і чому обрана користувачем відповідь хибна; ` +
-      'якщо це допомагає, коротко поясни й інші варіанти. Варіанти називай літерами (А, Б, В…). ' +
-      'Обов\'язково послався на номер пункту у форматі «пункт N». ' +
-      'Обсяг: 3–6 речень.';
+  const role = 'Ти AI-помічник для підготовки до теоретичного іспиту з ПДР України. Відповідай українською';
+  return chat
+    ? `${role} на запитання користувача про тестове питання. ${grounding} ${STYLE} Відповідай саме на поставлене запитання й пояснюй причину, ` +
+      'а не лише висновок (2–6 речень). Якщо користувач не зрозумів, не повторюй попереднє пояснення тими самими словами: ' +
+      'поясни простіше або на прикладі з дороги.'
+    : `${role}. ${grounding}\n${explainRules(answered, hasImage)}`;
 }
 
 function context(q, selected, rules, hasImage) {
@@ -83,12 +115,12 @@ function context(q, selected, rules, hasImage) {
   }
   lines.push('Офіційні норми ПДР:');
   for (const r of rules) {
-    lines.push(`Пункт ${r.n}${r.term ? ` (визначення терміна «${r.term}»)` : ''}:`);
+    lines.push(`Пункт ${citedNumber(r)}${r.term ? ` (визначення терміна «${r.term}»)` : ''}:`);
     lines.push(truncate(r.x));
     if (r.fragment) lines.push(`Ключовий фрагмент: ${truncate(r.fragment)}`);
     lines.push('');
   }
-  lines.push(`Дозволені номери пунктів для посилань: ${rules.map(r => r.n).join(', ')}`);
+  lines.push(`Дозволені номери пунктів для посилань: ${citedNumbers(rules)}`);
   return lines.join('\n').trim();
 }
 
@@ -169,7 +201,7 @@ async function callGemini({ key, model, system, turns, image, signal }) {
     return { role: t.user ? 'user' : 'model', parts };
   });
   const thinking = model.startsWith('gemini-2.5-flash')
-    ? { thinkingBudget: 0 }
+    ? { thinkingBudget: 1024 }
     : model.startsWith('gemini-3') ? { thinkingLevel: 'low' } : null;
   const payload = withThinking => {
     const generationConfig = { temperature: 0.2 };
@@ -249,6 +281,24 @@ export const FAILURE_TEXT = {
   no_clause: 'Для цього питання немає пункту ПДР, тож AI-пояснення не формується.',
 };
 
+/** A saved explanation made with the current prompt, or null. */
+export function cachedExplanation(q, selected) {
+  const hit = store.cachedAi(q.id, selected);
+  return hit?.v === PROMPT_VERSION ? hit : null;
+}
+
+/** Asks the provider; an answer that cites an unrelated clause gets one chance to be corrected (T-06). */
+async function askGrounded(system, turns, image, rules) {
+  const text = await callProvider(system, turns, image);
+  if (!text || !hasMismatchedClause(text, rules)) return { text };
+  const fix = rules.length
+    ? `Ти послався на пункт, якого немає серед дозволених (${citedNumbers(rules)}).`
+    : 'Ти послався на номер пункту ПДР, хоча для цього питання пункту немає.';
+  const second = await callProvider(system, [...turns, { user: false, text },
+    { user: true, text: `${fix} Напиши відповідь ще раз у тому самому форматі без сторонніх номерів пунктів і не згадуй про це виправлення.` }], image);
+  return second && hasMismatchedClause(second, rules) ? { text: null, mismatch: true } : { text: second };
+}
+
 /**
  * Explains a wrong answer (S4-01). Returns { text, clause, fallback, reason }.
  * text is the verified AI answer or null; clause is the official text to show when there is no AI answer.
@@ -258,38 +308,43 @@ export async function explainMistake(q, selected, { force = false } = {}) {
   const clause = clauseInfo(q);
   if (rules.length === 0) return { text: null, clause, fallback: true, reason: 'no_clause' };
   if (!force) {
-    const hit = store.cachedAi(q.id, selected);
+    const hit = cachedExplanation(q, selected);
     if (hit) return { text: hit.text, clause, fallback: false };
   }
   if (!hasKey()) return { text: null, clause, fallback: true, reason: 'no_key' };
   try {
     const image = await loadImage(q);
-    let text = await callProvider(systemInstruction(rules, false), [{ user: true, text: context(q, selected, rules, !!image) }], image);
-    if (!text) return { text: null, clause, fallback: true, reason: 'empty' };
-    if (hasMismatchedClause(text, rules)) return { text: null, clause, fallback: true, reason: 'mismatch' };
-    if (!rules.some(r => text.toLowerCase().includes(r.n.toLowerCase()))) text += `\n\nПункт(и) ПДР: ${clause.number}.`;
-    store.cacheAi(q.id, selected, { text });
+    const system = systemInstruction(rules, { answered: selected >= 0, hasImage: !!image });
+    const res = await askGrounded(system, [{ user: true, text: context(q, selected, rules, !!image) }], image, rules);
+    let text = res.text;
+    if (!text) return { text: null, clause, fallback: true, reason: res.mismatch ? 'mismatch' : 'empty' };
+    if (!citesRule(text, rules)) text += `\n\nПункт(и) ПДР: ${citedNumbers(rules)}.`;
+    store.cacheAi(q.id, selected, { text, v: PROMPT_VERSION });
     return { text, clause, fallback: false };
   } catch (e) {
     return { text: null, clause, fallback: true, reason: e.kind || 'unavailable' };
   }
 }
 
-/** Follow-up question about a test question (S4-03). history: [{ user, text }] of earlier turns. */
-export async function askAboutQuestion(q, selected, question, history = []) {
+/**
+ * Follow-up question about a test question (S4-03). history: [{ user, text }] of earlier turns; explanation is the
+ * answer already on the screen, so that «поясни простіше» has something to refer to.
+ */
+export async function askAboutQuestion(q, selected, question, history = [], explanation = '') {
   const rules = rulesOf(q);
   const clause = clauseInfo(q);
   if (!hasKey()) return { text: null, clause, fallback: true, reason: 'no_key' };
   try {
     const image = await loadImage(q);
-    const ctx = context(q, selected ?? -1, rules, !!image);
+    const shown = explanation ? `\n\nПояснення, яке користувач уже прочитав:\n${explanation}` : '';
+    const ctx = context(q, selected ?? -1, rules, !!image) + shown;
     const turns = history.length
       ? [{ user: true, text: `${ctx}\n\nЗапитання користувача: ${history[0].text}` }, ...history.slice(1), { user: true, text: question }]
       : [{ user: true, text: `${ctx}\n\nЗапитання користувача: ${question}` }];
-    let text = await callProvider(systemInstruction(rules, true), turns, image);
-    if (!text) return { text: null, clause, fallback: true, reason: 'empty' };
-    if (hasMismatchedClause(text, rules)) return { text: null, clause, fallback: true, reason: 'mismatch' };
-    if (rules.length && !rules.some(r => text.toLowerCase().includes(r.n.toLowerCase()))) text += `\n\nПункт(и) ПДР: ${clause.number}.`;
+    const res = await askGrounded(systemInstruction(rules, { chat: true }), turns, image, rules);
+    let text = res.text;
+    if (!text) return { text: null, clause, fallback: true, reason: res.mismatch ? 'mismatch' : 'empty' };
+    if (rules.length && !citesRule(text, rules)) text += `\n\nПункт(и) ПДР: ${citedNumbers(rules)}.`;
     return { text, clause, fallback: false };
   } catch (e) {
     return { text: null, clause, fallback: true, reason: e.kind || 'unavailable' };

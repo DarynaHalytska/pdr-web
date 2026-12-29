@@ -320,6 +320,9 @@ body.no-tabs .tabs, body.no-tabs .tabs-fade { display: none; }
 /* sign pictures (Wikimedia Commons) */
 .signs { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 2px 0 10px; }
 .signs:not(:has(img)) { display: none; }
+.cl-pic { display: block; width: 100%; height: 150px; object-fit: cover; border-radius: 14px; margin: 2px 0 10px; }
+.cl-fig { margin: 0; }
+.cl-fig img { display: block; width: 100%; border-radius: 14px; margin-bottom: 6px; }
 .signs img { height: 60px; width: auto; max-width: 140px; object-fit: contain; }
 .signs.big img { height: 96px; max-width: 200px; }
 

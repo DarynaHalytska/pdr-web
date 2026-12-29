@@ -3,6 +3,7 @@ import * as ai from './ai.js';
 import { icon } from './icons.js';
 import {
   loadBase, loadPdr, base, byId, topicById, categoryTopics, buildTicket, shuffle, imageUrl, signImageUrl,
+  signNames, illustratedQuestions,
   CATEGORIES, EXAM_QUESTIONS, EXAM_SECONDS, MAX_MISTAKES,
 } from './data.js';
 
@@ -32,10 +33,20 @@ const fmtDate = ms => {
 const short = (t, n = 110) => (t.length > n ? `${t.slice(0, n).trimEnd()}…` : t);
 const cap = t => t.charAt(0).toUpperCase() + t.slice(1);
 const topicName = id => topicById.get(id)?.title ?? '';
-/** Sign pictures for a clause; any picture Commons does not have simply disappears. */
-const signsHtml = (paths, big = false) => (paths?.length
-  ? `<div class="signs ${big ? 'big' : ''}">${paths.map(p => `<img src="${signImageUrl(p)}" alt="Знак ${esc(p.split('_').pop().replace(/\.svg$/, ''))}" loading="lazy" crossorigin="anonymous" referrerpolicy="no-referrer" onerror="if (this.dataset.retry) this.remove(); else { this.dataset.retry = 1; setTimeout(() => { this.src += '?retry'; }, 2500); }">`).join('')}</div>`
-  : '');
+const MAX_CARD_SIGNS = 6;
+const signAlt = name => {
+  const m = /^(m?)([\d.]+)\.\w+$/.exec(name);
+  return m ? `${m[1] ? 'Розмітка' : 'Знак'} ${m[2]}` : 'Ілюстрація до пункту';
+};
+/** Sign and marking pictures of a clause: a few in a list card, all of them in the full clause. */
+function signsHtml(names, big = false) {
+  if (!names?.length) return '';
+  const shown = big ? names : names.slice(0, MAX_CARD_SIGNS);
+  const rest = names.length - shown.length;
+  return `<div class="signs ${big ? 'big' : ''}">${shown.map(n => `<img src="${esc(signImageUrl(n))}" alt="${esc(signAlt(n))}" loading="lazy" onerror="this.remove()">`).join('')}${rest ? `<span class="small muted">+${rest}</span>` : ''}</div>`;
+}
+/** AI text: escaped, with **bold** as the only formatting. */
+const richText = t => esc(t).replace(/^#+\s*(.+)$/gm, '<b>$1</b>').replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
 const sectionLine = s => {
   const m = /^(\d+)\.\s*(.*)$/.exec(s || '');
   return m ? `Розділ ${m[1]} · ${m[2]}` : (s || '');
@@ -836,7 +847,7 @@ const aiButtonHtml = () => `<button class="ai-btn" data-action="explain"><span c
 function bindAi(q, sel) {
   const btn = view.querySelector('[data-action="explain"]');
   if (!btn) return;
-  const cached = sel >= 0 ? store.cachedAi(q.id, sel) : null;
+  const cached = ai.cachedExplanation(q, sel);
   if (cached) {
     showAi(q, sel, { text: cached.text, clause: ai.clauseInfo(q), fallback: false });
     return;
@@ -875,8 +886,8 @@ function showAi(q, sel, res, chat = []) {
   }
   out.innerHTML = `<div class="ai-card">
     <div class="ai-head"><span class="wand">${icon.wand(16)}</span>AI-помічник</div>
-    <p class="ai-text">${esc(res.text)}</p>
-    <div class="chat">${chat.map(m => `<div class="bubble ${m.user ? 'user' : 'ai'}">${esc(m.text)}</div>`).join('')}</div>
+    <p class="ai-text">${richText(res.text)}</p>
+    <div class="chat">${chat.map(m => `<div class="bubble ${m.user ? 'user' : 'ai'}">${m.user ? esc(m.text) : richText(m.text)}</div>`).join('')}</div>
     <form class="ask" autocomplete="off">
       <input name="q" placeholder="Запитати AI про це питання…" maxlength="500" enterkeyhint="send" aria-label="Запитання до AI">
       <button class="circle dark" aria-label="Надіслати">${icon.send()}</button>
@@ -891,7 +902,7 @@ function showAi(q, sel, res, chat = []) {
     input.value = '';
     const box = out.querySelector('.chat');
     box.insertAdjacentHTML('beforeend', `<div class="bubble user">${esc(text)}</div><div class="bubble ai" id="typing"><span class="spinner"></span></div>`);
-    const answerRes = await ai.askAboutQuestion(q, sel, text, chat);
+    const answerRes = await ai.askAboutQuestion(q, sel, text, chat, res.text);
     const reply = answerRes.text || `Пояснення тимчасово недоступне. ${ai.FAILURE_TEXT[answerRes.reason] || ''}`;
     showAi(q, sel, res, [...chat, { user: true, text }, { user: false, text: reply }]);
     document.querySelector('.ask input')?.focus();
@@ -961,9 +972,11 @@ function highlight(text, words) {
 
 function clauseCard(c, pdr, words = []) {
   const qs = (c.q || []).filter(id => byId.has(id)).length;
+  const example = c.img?.length ? null : illustratedQuestions(c)[0];
   return `<button class="card" data-clause="${c.si}:${c.ci}">
     <div class="cl-head"><span class="cl-chip">${esc(clauseLabel(c.n))}</span><span class="sec">${esc(sectionShort(pdr.sections[c.si].t))}</span></div>
     ${signsHtml(c.img)}
+    ${example ? `<img class="cl-pic" src="${esc(imageUrl(example.i[0]))}" alt="Ілюстрація з тестового питання" loading="lazy" onerror="this.remove()">` : ''}
     <p class="cl-text">${highlight(short(clauseBody(c.n, c.x), 420), words)}</p>
     ${qs ? `<span class="cl-qs">${icon.checkCircle(14)} ${questionsCount(qs)} з тестів</span>` : ''}
   </button>`;
@@ -981,12 +994,15 @@ function openClauseSheet(pdr, si, ci) {
   const c = pdr.sections[si].c[ci];
   const ids = (c.q || []).filter(id => byId.has(id));
   const title = clauseLabel(c.n);
+  const examples = illustratedQuestions(c).slice(0, 3);
   openSheet(`<div class="stack" style="gap:14px">
     <div class="row" style="align-items:flex-start"><span class="icon-sq violet" style="width:42px;height:42px">${icon.doc(20)}</span>
       <span class="grow"><b style="font:700 20px/1.15 var(--display);display:block">${esc(title.replace(/^п\. /, 'Пункт '))}</b>
       <span class="small muted">${esc(sectionShort(pdr.sections[si].t))}</span></span></div>
     ${signsHtml(c.img, true)}
     <p class="clause-text">${esc(clauseBody(c.n, c.x))}</p>
+    ${examples.length ? `<b style="font-size:14px">Ілюстрації з тестів</b>${examples.map(q => `<figure class="cl-fig">
+      <img src="${esc(imageUrl(q.i[0]))}" alt="Ілюстрація до питання" loading="lazy"><figcaption class="small muted">${esc(q.q)}</figcaption></figure>`).join('')}` : ''}
     ${ids.length ? `<div class="card" style="background:var(--muted-surface);box-shadow:none">
         <b style="font-size:14px">Питання з тестів до цього пункту: ${ids.length}</b>
         <p class="small muted" style="margin-top:4px">${esc(short(byId.get(ids[0]).q, 120))}</p></div>
@@ -1027,7 +1043,7 @@ function renderSearch(query) {
             <span class="grow"><b style="font-size:14px;display:block">${esc(m ? m[2] : sec.t)}</b><span class="small muted">${pointsWord(sec.c.length)}</span></span>
             <span class="chev">${icon.next(18)}</span></a>`;
         }).join('')}</div>
-        <p class="xs muted center" style="margin-top:16px">Зображення знаків — Wikimedia Commons, суспільне надбання (ст. 10 Закону України «Про авторське право і суміжні права»).</p>`;
+        <p class="xs muted center" style="margin-top:16px">Зображення — офіційні дорожні знаки й розмітка та ілюстрації з офіційної бази питань.</p>`;
         return;
       }
       const isNum = /\d/.test(q);
@@ -1116,7 +1132,7 @@ function renderSettings() {
     <p class="group-label">Дані</p>
     <div class="card menu">
       <button class="menu-row" data-action="cache-images"><span class="icon-sq gray">${icon.image()}</span>
-        <span class="grow"><b>Завантажити всі зображення</b><span id="cache-status">~28 МБ, щоб працювати без інтернету</span></span></button>
+        <span class="grow"><b>Завантажити всі зображення</b><span id="cache-status">~32 МБ, щоб працювати без інтернету</span></span></button>
       <button class="menu-row" data-action="export"><span class="icon-sq gray">${icon.upload()}</span>
         <span class="grow"><b>Експорт прогресу</b><span>Файл JSON — для перенесення чи резервної копії</span></span></button>
       <label class="menu-row" style="cursor:pointer"><span class="icon-sq gray">${icon.download()}</span>
@@ -1198,13 +1214,20 @@ async function exportProgress() {
 async function cacheAllImages() {
   const status = view.querySelector('#cache-status');
   if (!('caches' in window)) { status.textContent = 'Цей браузер не підтримує офлайн-кеш.'; return; }
-  const names = [...new Set(base.questions.flatMap(q => q.i || []))];
+  let signs;
+  try {
+    signs = signNames(await loadPdr());
+  } catch {
+    status.textContent = 'Немає зв\'язку. Перевірте інтернет і спробуйте ще раз.';
+    return;
+  }
+  const names = [...new Set(base.questions.flatMap(q => q.i || []))].map(imageUrl).concat(signs.map(signImageUrl));
   const cache = await caches.open('pdrtests-images');
   let done = 0, failed = 0;
   const queue = [...names];
   const worker = async () => {
     while (queue.length) {
-      const url = new URL(imageUrl(queue.shift()), location.href).href;
+      const url = new URL(queue.shift(), location.href).href;
       try {
         if (!(await cache.match(url))) {
           const res = await fetch(url);

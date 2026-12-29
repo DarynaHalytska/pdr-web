@@ -106,11 +106,21 @@ export function imageUrl(name) {
   return `img/q/${name}`;
 }
 
+/** Official signs, marking schemes and traffic lights of a clause; exported by tools/export_data.py. */
+export function signImageUrl(name) {
+  return `img/s/${name}`;
+}
+
+/** Every sign and marking picture used by the rules (for the offline download). */
+export function signNames(pdr) {
+  return [...new Set(pdr.all.flatMap(c => c.img || []))];
+}
+
 /**
- * Public-domain road sign pictures from Wikimedia Commons (Article 10 of the Law of Ukraine on Copyright: official
- * symbols are not protected). `path` is «a/ab/UA_road_sign_1.8.svg», computed by tools/export_data.py.
+ * Official test questions with a picture for which this clause is the main one. They illustrate clauses that have no
+ * sign of their own (manoeuvres, crossroads, parking…).
  */
-export function signImageUrl(path, width = 250) {
-  const name = path.split('/').pop();
-  return `https://upload.wikimedia.org/wikipedia/commons/thumb/${path}/${width}px-${name}.png`;
+export function illustratedQuestions(clause) {
+  return (clause.q || []).map(id => byId.get(id))
+    .filter(q => q?.i?.length && q.r?.length && base.clauses[q.r[0].c].n === clause.n);
 }

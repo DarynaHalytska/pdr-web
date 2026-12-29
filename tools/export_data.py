@@ -4,8 +4,8 @@
 Usage: python3 tools/export_data.py <path to the PDRTests repo>
 
 Reads src/PDRTests.Data/Seed/{parsed-exam-dataset,pdr-guide,question-clause-links}.json and the question
-images from src/PDRTests.UI/Resources/Raw/questions, and writes data/*.json and img/q/* next to this script's
-repo root. Clause numbering follows ParsedDatasetSeedSource.BuildGuideClauses in PDRTests, so the numbers the AI
+images from src/PDRTests.UI/Resources/Raw/questions, plus official signs and marking schemes from Raw/pdr_guide, and
+writes data/*.json, img/q/* and img/s/* next to this script's repo root. Clause numbering follows ParsedDatasetSeedSource.BuildGuideClauses in PDRTests, so the numbers the AI
 may cite are the same as in the app. Expert comments of the guide are NOT exported: only the official rule text.
 """
 import hashlib
@@ -64,22 +64,75 @@ def make_unique(base, seen, sep_fmt):
     return cand
 
 
-def sign_images(number):
-    """Public-domain pictures of Ukrainian road signs on Wikimedia Commons («UA road sign 1.8.svg»).
+# Official symbols in the guide: road signs, schematic markings, traffic lights, vehicle identification signs.
+# The guide's own illustrations (3D road scenes) are its publisher's artwork and are NOT exported.
+SYMBOL_URL = re.compile(r"/(znaki|znaki_2022|razmetka|razmetka_2021|markup|svetofory)/([^/]+)\.(?:svg|png)$|/(vodiy[^/]*)\.(?:png|gif)$")
+# Three captioned schemes still use the numbering from before 2021; the 2021 drawings replace them.
+OUTDATED = {"1.14.1", "1.14.2", "1.14.3", "1.15"}
 
-    Returns hashed upload paths («a/ab/UA_road_sign_1.8.svg») for every sign number in a clause like
-    «Знак 1.3.1, 1.3.2»; the app builds thumbnail URLs from them and hides any picture Commons does not have.
-    """
-    if not (number.startswith("Знак ") or number.startswith("Перелік знаків ")):
-        return []
-    plain = re.sub(r"\s*\[\d+\]$", "", number)
-    paths = []
-    # Sign numbers start with the group 1–7; «Знак 34.42» is a section note, not a sign.
-    for num in [n for n in re.findall(r"\d+(?:\.\d+)+", plain) if n.split(".")[0] in "1234567"][:3]:
-        name = f"UA_road_sign_{num}.svg"
-        h = hashlib.md5(name.encode("utf-8")).hexdigest()
-        paths.append(f"{h[0]}/{h[:2]}/{name}")
-    return paths
+
+def expand_numbers(raw):
+    """«5.10.1-5.10.4 «…»» → {5.10.1, 5.10.2, 5.10.3, 5.10.4}; «5.59 «…» і 5.60 «…»» → {5.59, 5.60}."""
+    raw = raw or ""
+    out = set(re.findall(r"\d+(?:\.\d+)+", raw))
+    for a, b in re.findall(r"(\d+(?:\.\d+)+)\s*[-–]\s*(\d+(?:\.\d+)+)", raw):
+        (pa, x), (pb, y) = a.rsplit(".", 1), b.rsplit(".", 1)
+        if pa == pb:
+            out |= {f"{pa}.{i}" for i in range(int(x), int(y) + 1)}
+    return out
+
+
+def number_order(name):
+    return [int(p) if p.isdigit() else 0 for p in name.split(".")]
+
+
+class Symbols:
+    """Copies official symbols to img/s and tells which of them belong to a clause."""
+
+    def __init__(self, raw_dir, own_markings, out_dir):
+        self.raw_dir, self.out_dir, self.markings = raw_dir, out_dir, {}
+        if out_dir.exists():
+            shutil.rmtree(out_dir)
+        out_dir.mkdir(parents=True)
+        for f in sorted(own_markings.glob("*.svg")):  # schemes the guide lacks, drawn from the clause text
+            shutil.copy2(f, out_dir / f"m{f.name}")
+            self.markings[f.stem] = f"m{f.name}"
+
+    def _export(self, image):
+        """(kind, number or slug, exported file name) or None when the picture is not an official symbol."""
+        m = SYMBOL_URL.search(image["remoteUrl"])
+        src = self.raw_dir / image["localRelativePath"]
+        if not m or not src.exists():
+            return None
+        folder, slug = m.group(1) or "znaki", m.group(2) or m.group(3)
+        kind = {"razmetka": "m", "razmetka_2021": "m", "markup": "m", "svetofory": "l"}.get(folder, "")
+        if folder == "razmetka" and slug in OUTDATED:
+            name = f"m{slug}.png"
+            return kind, slug, name
+        name = f"{kind}{re.sub(r'[^A-Za-z0-9.-]', '-', slug)}{src.suffix.lower()}"
+        # Plain 2021 drawings win over captioned ones of the same number.
+        if not (self.out_dir / name).exists() or folder != "razmetka":
+            shutil.copy2(src, self.out_dir / name)
+        if kind == "m":
+            self.markings[slug] = name
+        return kind, slug, name
+
+    def collect(self, guide):
+        for section in guide["sections"]:
+            for clause in section.get("clauses") or []:
+                for image in clause.get("images") or []:
+                    self._export(image)
+
+    def of_clause(self, clause, section_number):
+        found = [e for e in map(self._export, clause.get("images") or []) if e and (self.out_dir / e[2]).exists()]
+        numbers = expand_numbers(clause.get("clauseNumber"))
+        if section_number == MARKINGS:
+            return [self.markings[n] for n in sorted(numbers, key=number_order) if n in self.markings]
+        if SIGNS_OVERVIEW <= section_number <= SIGNS_LAST:
+            # Only the sign itself and its variants (1.4.1 → 1.4.1…1.4.7), not the related signs the guide adds.
+            groups = {n.rsplit(".", 1)[0] for n in numbers if n.count(".") == 2}
+            found = [e for e in found if e[0] == "" and (e[1] in numbers or (e[1].count(".") == 2 and e[1].rsplit(".", 1)[0] in groups))]
+        return list(dict.fromkeys(e[2] for e in found))
 
 
 def nice_title(raw):
@@ -97,6 +150,9 @@ def main(src_repo: Path, out_root: Path):
     dataset = json.loads((seed / "parsed-exam-dataset.json").read_text("utf-8"))
     guide = json.loads((seed / "pdr-guide.json").read_text("utf-8"))
     links = json.loads((seed / "question-clause-links.json").read_text("utf-8"))["links"]
+
+    symbols = Symbols(src_repo / "src/PDRTests.UI/Resources/Raw", Path(__file__).resolve().parent / "markings", out_root / "img/s")
+    symbols.collect(guide)
 
     # --- clauses (same numbering as the app) ---
     clauses = []          # list of {n, s, x}
@@ -123,8 +179,9 @@ def main(src_repo: Path, out_root: Path):
             number = make_unique(base, seen_nums, lambda b, c: f"{b} [{c}]")
             text = (clause.get("text") or "").strip() or number
             entry = {"n": number, "s": (section.get("title") or f"Розділ {num}").strip(), "x": text, "sec": len(sections_out) - 1}
-            if sign_images(number):
-                entry["img"] = sign_images(number)
+            pictures = symbols.of_clause(clause, num)
+            if pictures:
+                entry["img"] = pictures
             clauses.append(entry)
             by_key[gkey.lower()] = idx
 
